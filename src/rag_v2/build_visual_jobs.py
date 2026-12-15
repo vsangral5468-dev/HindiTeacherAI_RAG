@@ -15,6 +15,18 @@ ELIGIBLE_ROLES = {
 }
 
 
+def route_region(role: str, ocr_may_be_needed: bool) -> dict[str, bool]:
+    """Return independent OCR and VLM routing decisions for one visual region.
+
+    OCR and visual interpretation are complementary evidence paths. A region
+    that needs OCR must not be excluded from Qwen when its role is VLM-eligible.
+    """
+    return {
+        "queue_for_visual": role in ELIGIBLE_ROLES,
+        "queue_for_ocr": bool(ocr_may_be_needed),
+    }
+
+
 def build() -> dict[str, Any]:
     config.ensure_dirs()
     jobs = []
@@ -74,7 +86,8 @@ def build() -> dict[str, Any]:
                     page_context = canonical_text[:1800]
                 if nearby:
                     page_context = (page_context + "\n\nNearby page text:\n" + nearby).strip()
-                if bool(role_info.get("ocr_may_be_needed")):
+                routing = route_region(role, role_info.get("ocr_may_be_needed", False))
+                if routing["queue_for_ocr"]:
                     ocr_jobs.append({
                         "job_id": f"{document_id}:p{pdf_page:04d}:r{region_id}:ocr",
                         "document_id": document_id,
@@ -91,11 +104,16 @@ def build() -> dict[str, Any]:
                         "page_context": page_context[:1800],
                         "status": "pending_targeted_ocr",
                     })
-                    skipped["routed_to_targeted_ocr"] += 1
+
+                if not routing["queue_for_visual"]:
+                    if routing["queue_for_ocr"]:
+                        skipped["routed_to_targeted_ocr_only"] += 1
+                    else:
+                        skipped[f"not_vlm_role:{role}"] += 1
                     continue
-                if role not in ELIGIBLE_ROLES:
-                    skipped[f"not_vlm_role:{role}"] += 1
-                    continue
+
+                if routing["queue_for_ocr"]:
+                    skipped["dual_routed_to_targeted_ocr_and_vlm"] += 1
                 jobs.append({
                     "job_id": f"{document_id}:p{pdf_page:04d}:r{region_id}",
                     "document_id": document_id,
@@ -134,12 +152,14 @@ def build() -> dict[str, Any]:
         "schema_version": "rag-visual-jobs-v1.0",
         "jobs": len(jobs),
         "targeted_ocr_jobs": len(ocr_jobs),
+        "dual_routed_regions": skipped.get("dual_routed_to_targeted_ocr_and_vlm", 0),
+        "ocr_only_regions": skipped.get("routed_to_targeted_ocr_only", 0),
         "jobs_by_role": dict(Counter(j["candidate_visual_role"] for j in jobs)),
         "missing_crop_paths": sum(1 for j in jobs if not j.get("crop_path") or not Path(j["crop_path"]).is_file()),
         "skipped": dict(skipped),
         "output": str(config.VISUAL_JOBS),
         "ocr_output": str(config.OCR_JOBS),
-        "policy": "Only diagram/chart/illustration candidate roles are queued; native PDF text is retained as separate context; this step performs no OCR and no VLM calls.",
+        "policy": "OCR and VLM routing are independent: OCR-needed regions are queued for OCR and remain queued for Qwen when their visual role is eligible; native PDF text is retained as separate context; this step performs no OCR and no VLM calls.",
     }
     write_json(config.REPORT_DIR / "visual_job_report.json", report)
     print("========== RAG V2 VISUAL JOB QUEUE ==========")
