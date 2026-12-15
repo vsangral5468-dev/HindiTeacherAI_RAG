@@ -386,6 +386,10 @@ def main() -> int:
         document = documents[doc_id]
         validate_document_pdf(document)
         page_count = int(document["page_count"])
+        if args.pilot and doc_id not in PILOT_PAGES:
+            raise ValueError(
+                f"--pilot is defined only for the legacy Chemistry/English pilot documents, not {doc_id}."
+            )
         pages = PILOT_PAGES[doc_id] if args.pilot else list(range(1, page_count + 1))
         if any(page < 1 or page > page_count for page in pages):
             raise ValueError(f"Pilot page selection is outside registered page count for {doc_id}")
