@@ -187,3 +187,68 @@ The mapping test in the duplicate Phase 2E folder and `tests_phase2e/test_postgr
 - P2-0 repository baseline: **IN PROGRESS / NOT COMPLETE** until reviewed files are safely staged, committed and verified on this branch.
 
 This comparison is based on the owner's supplied diff report; the local source files themselves have not been executed in this environment.
+
+## 10. PostgreSQL migration, schema snapshot and persistence audit — 2026-12-15
+
+The owner supplied the Phase 2 migration SQL, a PostgreSQL schema dump, and the PowerShell apply script. The SQL snapshot identifies PostgreSQL 16.15. This is a static source/schema review; no database connection, migration execution, write, or local test was performed during this audit.
+
+### Schema-to-snapshot inventory
+
+A direct object-name comparison found all **13/13 expected tables** and **31/31 expected indexes** from migration `001_initial_national_document_schema.sql` in `actual_schema_snapshot.sql`; no missing or extra table/index names were found.
+
+The schema covers:
+- `htdoc`: migration ledger, jurisdictions, organizations, documents, pages, evidence, identifiers, dates, parties, contacts and document relationships.
+- `htrag`: RAG chunks and indexing outbox.
+- Foreign keys connect document/page/evidence/chunk records and organization/jurisdiction references. The snapshot includes the expected search-vector trigger and outbox sequence.
+
+The supplied snapshot is a schema dump. It proves that these schema objects appear in the dump, but it does **not** prove that the migration ledger contains the expected row/checksum, that application credentials can use the schema, or that live data writes and rollback behavior work.
+
+### Installer safety finding — ACTION REQUIRED
+
+`APPLY_HINDITEACHERAI_POSTGRES.ps1` defaults to PostgreSQL 16 binaries, host `127.0.0.1`, port `5432`, database `hindi_teacher_ai`, and user `postgres`. Without `-Apply`, it performs a preflight and exits without applying the migration.
+
+**Safety defect:** when `-Apply` is supplied and the target database already exists, the script prints that the database exists and then continues to execute the migration against it. This contradicts its message that no existing database will be modified. The migration creates schemas/tables/indexes and drops/recreates the named search trigger; it is therefore a database modification. `CREATE TABLE IF NOT EXISTS` is not a sufficient compatibility guard for an existing database containing same-named but incompatible objects.
+
+Required correction before operational use:
+1. Make the default apply path refuse an already-existing target database.
+2. If applying to an existing dedicated database is required, require a separate explicit opt-in switch and run preflight checks for database identity, expected schemas, migration ledger, and object compatibility before any DDL.
+3. Make the output accurately state which existing objects may be created/replaced.
+4. Check whether migration 001 is already recorded and compare its stored checksum with the exact migration file; stop on mismatch rather than silently treating it as a clean repeat.
+5. Avoid interpolating an arbitrary database parameter into SQL. Use a safely quoted/literal-safe parameter approach for the database existence query.
+6. Test the installer against a disposable empty database, an existing unrelated database, an already-initialized target, and a deliberately partial/incompatible schema. Do not test against the user's live database first.
+
+The current script's checksum update occurs after the migration transaction commits. If that second command fails, the schema can be committed while the ledger retains the placeholder `GENERATED_BY_APPLY_SCRIPT`. A rerun can update the checksum, but the migration should be improved so the authoritative checksum is inserted/verified in a controlled way and a partial operational state is clearly reported.
+
+### Schema design findings to resolve or explicitly accept
+
+- The document/page/evidence model retains source hash, page number, bounding-box JSON, extraction method, model, confidence, verification status and provenance. This is a sound foundation for evidence traceability.
+- The database does not enforce that `evidence_records.page_id` belongs to the same `document_id`, or that `page_number` matches the referenced page. The current persistence coordinator resolves page IDs from the same manifest, but a composite integrity constraint or equivalent database-side validation would protect other writers too.
+- `page_sha256` has no 64-hex validation constraint, unlike `documents.source_sha256` and the application-generated chunk digest. Add validation if the field is intended to be a guaranteed SHA-256 value.
+- `evidence_records.bbox` is unrestricted JSONB at the database layer. The mapper accepts an object/list but does not validate coordinate shape, bounds, coordinate system, or image dimensions. Keep the complete locator in provenance and add a dedicated bbox contract/validator before accepting spatial evidence as trusted.
+- `htrag.rag_chunks.evidence_type` is free text, whereas `htdoc.evidence_records.evidence_type` is constrained. Align the allowed values or document why chunk-level categories intentionally differ.
+- `indexing_outbox` has a pending/failed partial index and status/attempt fields, but no database-enforced idempotency key, lease/claim timestamp, or nonnegative-attempt constraint. The current persistence code uses a transaction-scoped advisory lock and a JSONB payload lookup to deduplicate document-content events; the future worker still needs atomic claim/lease, retry, poison-event and reconciliation tests.
+- The document search vector uses the PostgreSQL `simple` configuration. This avoids English stemming assumptions and supports tokenized lexical matching, but it is not a Hindi morphological analyzer. Treat it as one lexical retrieval signal, not a complete Hindi search solution; evaluate real Hindi/English query recall before tuning hybrid retrieval.
+- The migration's optional `pg_trgm` block is safe when the extension is unavailable, but fuzzy matching must not be considered active merely because the migration succeeded.
+
+### Canonical application-code compatibility review
+
+The canonical `src/rag_v2/postgres_store.py` SQL targets columns present in the supplied migration. It includes deterministic child-row IDs for selected entity types, required-text and JSONB type validation, and upserts for the document's related entity tables and indexing outbox.
+
+The canonical `src/ingestion_v3/government_bridge/postgres_mapping.py` maps the Phase 2E manifest into document/page/evidence records, preserves the locator and extraction provenance, promotes bbox from either the direct locator or `locator.extra`, and constructs deterministic search text from metadata and evidence/page text. It maps OCR evidence to `ocr_text`, visual/vision/Qwen evidence to `visual_description`, and other supported extracted text to `native_text`, matching the migration's evidence-type check.
+
+The canonical `persistence.py` defaults to dry-run, writes document/pages/evidence and an indexing outbox event within one PostgreSQL transaction, requires a source SHA-256 for real persistence, and performs no Qdrant writes. This is a useful transactional boundary, but it is not yet proof of PostgreSQL-to-Qdrant publication or recovery. The outbox consumer and end-to-end failure recovery remain open.
+
+### Gate status after this review
+
+| Item | Status |
+|---|---|
+| Migration/snapshot table and index inventory | REVIEWED: 13/13 tables and 31/31 indexes present |
+| Snapshot proves migration ledger row/checksum | NOT PROVEN: supplied dump is schema-only |
+| Installer safety | CHANGE REQUIRED before `-Apply` |
+| Canonical store/mapping/persistence SQL-column compatibility | STATIC REVIEW COMPLETE |
+| Evidence cross-page integrity and bbox validation | HARDENING REQUIRED |
+| Outbox worker, Qdrant publication and recovery | NOT IMPLEMENTED/NOT ACCEPTANCE-TESTED |
+| Migration execution, rollback and local tests | NOT RUN |
+| P2-1 schema and migration audit | IN PROGRESS; not accepted until installer fix and disposable-DB validation |
+
+No migration was executed and no existing database, Qdrant collection, corpus, OCR output or model file was changed by this review.
