@@ -144,3 +144,46 @@ The owner supplied a Git Bash inventory from `F:\\AI_Workspace\\Projects\\HindiT
 9. Keep runtime databases, private corpus files, OCR/visual outputs, model weights, logs, backups, and generated per-document reports out of Git.
 
 P2-0 remains **BLOCKED** until the above review, local test execution, and commit verification are complete. No local tests or database operations were performed by this remote audit.
+
+
+## 9. Phase 2 source reconciliation — comparison results received 2026-12-15
+
+The owner supplied a SHA-256 and unified-diff report comparing the duplicate local Phase 2A/2E files with the canonical files already under `src/`.
+
+### Phase 2A PostgreSQL store
+
+| File | SHA-256 |
+|---|---|
+| `PHASE2A_POSTGRES_ADAPTER/src/rag_v2/postgres_store.py` | `3460af8a6ea11ff73693a84916abc4eda1e95a76b3643e1f788121d5865ae35d` |
+| `src/rag_v2/postgres_store.py` | `a2e54d673a0f1e809e32e5fcaca616e48eecd79c230524d9df06414f3cbd58bf` |
+
+The files are materially different. The canonical `src/rag_v2/postgres_store.py` is the more complete implementation in the supplied diff: it includes required-text validation, deterministic UUID generation for child records, and additional upsert operations for contacts, dates, identifiers, parties, relationships, organizations, jurisdictions, and indexing-outbox events. The Phase 2A copy omits those helpers and operations and has weaker validation in several paths.
+
+**Decision:** Do not overwrite the canonical source with the Phase 2A copy. Retain the canonical `src/rag_v2/postgres_store.py` as the implementation under review. The Phase 2A README, dependency declaration, verification script, and tests may still contain useful installation/verification material, but must be checked against the canonical API before selectively integrating them.
+
+### Phase 2E PostgreSQL mapping
+
+| File | SHA-256 |
+|---|---|
+| `Phase2E_Step3_PostgreSQL_Mapping/src/ingestion_v3/government_bridge/postgres_mapping.py` | `b14c8317ac5dec4e3431c7d51142cf67e06c3d23bdc669bedf6746c761c75597` |
+| `src/ingestion_v3/government_bridge/postgres_mapping.py` | `51b9fb68a8fbfa5b31c21cfec3ae1eb35d7cd1b737c2a88652f722dad67894c1` |
+
+The canonical `src/` mapping includes `_bbox_from_locator()`, which supports a bbox supplied either directly or under `locator.extra`, and `_search_text()`, which deterministically builds searchable text from document metadata and evidence/page text. The duplicate Phase 2E copy removes both helpers, uses only the direct bbox field, and uses only explicit metadata.search_text. This can lose bounding-box and searchable evidence content.
+
+The mapping test in the duplicate Phase 2E folder and `tests_phase2e/test_postgres_mapping.py` has identical SHA-256:
+`57ee45a22b71178567802dece4e4315cd185c6e264ed1ee660b82cf339acbf57`.
+
+**Decision:** Keep the canonical `src/ingestion_v3/government_bridge/postgres_mapping.py`. Do not replace it with the reduced duplicate. Keep one canonical mapping test under `tests_phase2e/`; do not add a second copy.
+
+### Updated reconciliation status
+
+- Duplicate-source comparison: **COMPLETE** for the two reported pairs.
+- Canonical source selection: **DECIDED** — retain both existing `src/` implementations.
+- Phase 2A supporting README/requirements/verification/test integration: **PENDING API and test review**.
+- Phase 2E installer/README integration: **PENDING script safety and schema review**.
+- PostgreSQL migration/schema audit: **PENDING**.
+- Validator selection and integration: **PENDING**.
+- Full local test execution: **PENDING; no tests are represented as passed by this report**.
+- P2-0 repository baseline: **IN PROGRESS / NOT COMPLETE** until reviewed files are safely staged, committed and verified on this branch.
+
+This comparison is based on the owner's supplied diff report; the local source files themselves have not been executed in this environment.
