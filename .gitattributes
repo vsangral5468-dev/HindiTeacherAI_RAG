@@ -7,3 +7,4 @@
 *.yaml text eol=lf
 *.yml text eol=lf
 *.json text eol=lf
+migrations/phase2/001_initial_national_document_schema.sql -text
