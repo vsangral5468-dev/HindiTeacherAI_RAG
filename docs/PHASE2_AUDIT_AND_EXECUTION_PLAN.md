@@ -255,7 +255,7 @@ No migration was executed and no existing database, Qdrant collection, corpus, O
 
 ## 11. PostgreSQL installer correction — 2026-12-15
 
-The uploaded migration and installer were added to the audit branch. Migration 001 was preserved byte-for-byte from the supplied SQL; the checksum is recorded by the installer after successful transactional DDL rather than changing the migration SQL text.
+The uploaded migration and installer were added to the audit branch. Migration 001's SQL statements and schema definition were preserved from the supplied SQL; line endings were normalized to UTF-8 LF; the checksum is recorded by the installer after successful transactional DDL rather than changing the migration SQL text.
 
 ### Installer changes committed
 
@@ -272,7 +272,7 @@ The uploaded migration and installer were added to the audit branch. Migration 0
 - Migration 001 added: `e71b1e55748cb1afe8fc4c2426ba3c4d6b4c6022`
 - Migration 001 restored unchanged: `ddc17d22ae8ddf61667e2276f8d6ca85f76a960a`
 - Initial installer hardening: `8d75e8ed6d78c40bde89d652f3d35989a4d185f8`
-- Additional PostgreSQL version and empty-database checks: `10b011e4ce1453be3bd827fa4849f56f37c029b1
+- Additional PostgreSQL version and empty-database checks: `10b011e4ce1453be3bd827fa4849f56f37c029b1`
 
 ### Validation status
 
