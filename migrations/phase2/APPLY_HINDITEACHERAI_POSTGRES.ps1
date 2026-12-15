@@ -13,6 +13,7 @@ $Psql = Join-Path $PgBin "psql.exe"
 $Createdb = Join-Path $PgBin "createdb.exe"
 $SqlFile = Join-Path $PSScriptRoot "001_initial_national_document_schema.sql"
 $MigrationId = "001_initial_national_document_schema"
+$Placeholder = "GENERATED_BY_APPLY_SCRIPT"
 foreach ($path in @($Psql, $Createdb, $SqlFile)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required file not found: $path" }
 }
@@ -29,6 +30,20 @@ function Get-Scalar {
     $args += @("-c", $Sql)
     return ((Invoke-Psql -Db $Db -Arguments $args) -join "").Trim()
 }
+function Set-AndVerifyChecksum {
+    param([string]$ExpectedHash)
+    $tables = Get-Scalar -Db $Database -Sql "SELECT count(*) FROM pg_tables WHERE schemaname IN ('htdoc','htrag');"
+    $indexes = Get-Scalar -Db $Database -Sql "SELECT count(*) FROM pg_indexes WHERE schemaname IN ('htdoc','htrag');"
+    $trigger = Get-Scalar -Db $Database -Sql "SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='trg_documents_search_vector' AND NOT tgisinternal);"
+    $sequence = Get-Scalar -Db $Database -Sql "SELECT to_regclass('htrag.indexing_outbox_outbox_id_seq') IS NOT NULL;"
+    if ($tables -ne "13" -or $indexes -ne "31" -or $trigger -ne "t" -or $sequence -ne "t") {
+        throw "Schema inventory is incomplete (tables=$tables, indexes=$indexes, trigger=$trigger, sequence=$sequence). Checksum will not be recorded."
+    }
+    $sql = "UPDATE htdoc.schema_migrations SET checksum_sha256='$ExpectedHash' WHERE migration_id='$MigrationId' AND checksum_sha256='$Placeholder';"
+    Invoke-Psql -Db $Database -Arguments @("-c",$sql) | Out-Host
+    $stored = Get-Scalar -Db $Database -Sql "SELECT checksum_sha256 FROM htdoc.schema_migrations WHERE migration_id='$MigrationId';"
+    if ($stored -ne $ExpectedHash) { throw "Checksum verification failed. Expected '$ExpectedHash', found '$stored'." }
+}
 $migrationHash = (Get-FileHash -LiteralPath $SqlFile -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "HindiTeacherAI PostgreSQL migration preflight" -ForegroundColor Cyan
 Write-Host "Target: $($HostName):$Port / $Database"
@@ -40,18 +55,27 @@ $roleParts = (($role -join "").Trim() -split "\|")
 if ($roleParts.Count -lt 3) { throw "Unexpected PostgreSQL role preflight response: $role" }
 $canCreateDb = ($roleParts[2].Trim() -eq "t")
 $dbExists = Get-Scalar -Db "postgres" -Sql "SELECT 1 FROM pg_database WHERE datname = :'target_db';" -Variables @{target_db=$Database}
-$databaseCreatedByThisRun = $false
 if ($dbExists -eq "1") {
     Write-Host "Target database exists." -ForegroundColor Yellow
     $hasLedger = Get-Scalar -Db $Database -Sql "SELECT to_regclass('htdoc.schema_migrations') IS NOT NULL;"
     if ($hasLedger -eq "t") {
         $ledger = Get-Scalar -Db $Database -Sql "SELECT checksum_sha256 FROM htdoc.schema_migrations WHERE migration_id = '$MigrationId';"
-        if ($ledger) {
-            if ($ledger.Trim().ToLowerInvariant() -ne $migrationHash) {
-                throw "Migration checksum mismatch. Database has '$ledger'; supplied file is '$migrationHash'. Refusing to modify the database."
-            }
+        if ($ledger -eq $migrationHash) {
             Write-Host "Migration 001 is already applied with the exact file checksum. No changes required." -ForegroundColor Green
             exit 0
+        }
+        if ($ledger -eq $Placeholder) {
+            Write-Warning "Found the legacy post-commit checksum placeholder. Verifying the complete schema inventory before repairing the ledger."
+            if (-not $Apply) {
+                Write-Host "PREFLIGHT ONLY: schema appears eligible for checksum-ledger repair; no changes made."
+                exit 0
+            }
+            Set-AndVerifyChecksum -ExpectedHash $migrationHash
+            Write-Host "Legacy checksum ledger repaired; migration SQL was not rerun." -ForegroundColor Green
+            exit 0
+        }
+        if ($ledger) {
+            throw "Migration checksum mismatch. Database has '$ledger'; supplied file is '$migrationHash'. Refusing to modify the database."
         }
         throw "Migration ledger exists but migration 001 is not recorded. Refusing to guess whether this is a partial or incompatible installation."
     }
@@ -62,9 +86,7 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname NOT IN ('pg_catalog','information_schema')
   AND c.relkind IN ('r','p','v','m','S');
 "@
-    if ($existingObjects -ne "0") {
-        throw "Existing database contains application objects but has no HindiTeacherAI migration ledger. Refusing to modify it."
-    }
+    if ($existingObjects -ne "0") { throw "Existing database contains application objects but has no HindiTeacherAI migration ledger. Refusing to modify it." }
     if (-not $AllowExistingEmptyDatabase) {
         throw "Existing database is empty but was not created by this installer. Re-run with -AllowExistingEmptyDatabase only after confirming it is the dedicated target."
     }
@@ -79,23 +101,20 @@ if (-not $Apply) {
     Write-Host "To create a new dedicated database and apply migration 001, rerun with -Apply."
     exit 0
 }
+$createdHere = $false
 if ($dbExists -ne "1") {
     Write-Host "Creating dedicated database '$Database' ..."
     & $Createdb -h $HostName -p $Port -U $User -E UTF8 -T template0 $Database
     if ($LASTEXITCODE -ne 0) { throw "Database creation failed. No migration was attempted." }
-    $databaseCreatedByThisRun = $true
+    $createdHere = $true
 }
 try {
-    Write-Host "Applying migration 001 in a single PostgreSQL transaction ..."
-    Invoke-Psql -Db $Database -Arguments @("-v","migration_checksum=$migrationHash","-f",$SqlFile) | Out-Host
-    $storedHash = Get-Scalar -Db $Database -Sql "SELECT checksum_sha256 FROM htdoc.schema_migrations WHERE migration_id = '$MigrationId';"
-    if ($storedHash -ne $migrationHash) { throw "Post-apply checksum verification failed. Expected '$migrationHash', found '$storedHash'." }
-    $tableCount = Get-Scalar -Db $Database -Sql "SELECT count(*) FROM pg_tables WHERE schemaname IN ('htdoc','htrag');"
-    if ($tableCount -ne "13") { throw "Schema verification failed: expected 13 tables, found '$tableCount'." }
-    Write-Host "Migration verified. Tables in htdoc/htrag: $tableCount" -ForegroundColor Green
+    Write-Host "Applying migration 001 in a transaction ..."
+    Invoke-Psql -Db $Database -Arguments @("-f",$SqlFile) | Out-Host
+    Set-AndVerifyChecksum -ExpectedHash $migrationHash
     Write-Host "PHASE 2 DATABASE FOUNDATION APPLIED." -ForegroundColor Green
 }
 catch {
-    if ($databaseCreatedByThisRun) { Write-Warning "New dedicated database '$Database' may remain empty after failed transactional migration. It was not dropped." }
+    if ($createdHere) { Write-Warning "New database '$Database' was created but migration failed. It was not dropped; inspect it before retrying." }
     throw
 }
