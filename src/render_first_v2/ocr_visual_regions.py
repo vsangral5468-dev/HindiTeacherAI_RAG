@@ -166,6 +166,31 @@ def collect_targets(
     return targets, dict(counts)
 
 
+def queue_document_ids(queue_path: Path) -> list[str]:
+    """Return stable, unique document IDs represented in a RAG OCR queue."""
+    if not queue_path.is_file():
+        raise FileNotFoundError(f"RAG OCR job queue missing: {queue_path}")
+    document_ids: list[str] = []
+    seen: set[str] = set()
+    with queue_path.open("r", encoding="utf-8-sig") as stream:
+        for line_no, line in enumerate(stream, start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid OCR queue JSON at {queue_path}:{line_no}") from exc
+            if not isinstance(row, dict):
+                raise TypeError(f"OCR queue row {line_no} must be an object")
+            doc_id = str(row.get("document_id") or "").strip()
+            if not doc_id:
+                raise ValueError(f"OCR queue row {line_no} has no document_id")
+            if doc_id not in seen:
+                seen.add(doc_id)
+                document_ids.append(doc_id)
+    return document_ids
+
+
 def _resolve_project_file(raw_path: str, label: str) -> Path:
     candidate = Path(raw_path)
     if not candidate.is_absolute():
@@ -308,6 +333,10 @@ def parse_args() -> argparse.Namespace:
         description="Run Bodhan IndicOCR on existing render-first visual-region crops."
     )
     parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all")
+    parser.add_argument(
+        "--document-id", action="append", default=None,
+        help="Additional stable document ID filter; may be supplied more than once.",
+    )
     parser.add_argument("--pilot", action="store_true", help="OCR all five regions on Chemistry 12/4 and English 21.")
     parser.add_argument("--selection", choices=("recommended", "all"), default="recommended")
     parser.add_argument(
@@ -322,7 +351,26 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    document_ids = DOCUMENTS[args.document]
+    queue_path = None
+    if args.jobs_file:
+        queue_path = args.jobs_file
+        if not queue_path.is_absolute():
+            queue_path = PROJECT_ROOT / queue_path
+        queue_path = queue_path.resolve()
+        document_ids = queue_document_ids(queue_path)
+        if args.document_id:
+            requested_ids = set(args.document_id)
+            document_ids = [doc_id for doc_id in document_ids if doc_id in requested_ids]
+        elif args.document != "all":
+            allowed_ids = set(DOCUMENTS[args.document])
+            document_ids = [doc_id for doc_id in document_ids if doc_id in allowed_ids]
+        if not document_ids:
+            raise RuntimeError("No document IDs in the OCR queue matched the requested filters.")
+    elif args.document_id:
+        document_ids = list(dict.fromkeys(args.document_id))
+    else:
+        document_ids = DOCUMENTS[args.document]
+
     if not args.model_dir.is_dir():
         raise FileNotFoundError(f"Bodhan model directory not found: {args.model_dir}")
     if not (args.model_dir / "indic_ocr.py").is_file():
@@ -348,12 +396,9 @@ def main() -> int:
             document_counts[doc_id] = counts
             all_targets.extend(targets)
 
-    if args.jobs_file:
-        queue_path = args.jobs_file
-        if not queue_path.is_absolute():
-            queue_path = PROJECT_ROOT / queue_path
+    if queue_path is not None:
         all_targets, document_counts = collect_queued_targets(
-            queue_path.resolve(), documents, selected_pages
+            queue_path, documents, selected_pages
         )
 
     # Reject duplicate identities before writing.
@@ -416,7 +461,7 @@ def main() -> int:
         "documents": document_ids,
         "selected_pages": selected_pages,
         "selection_policy": (
-            "rag_v2_ocr_jobs" if args.jobs_file
+            "rag_v2_ocr_jobs" if queue_path is not None
             else ("all_pilot_regions" if args.pilot else args.selection)
         ),
         "model_dir": str(args.model_dir),
