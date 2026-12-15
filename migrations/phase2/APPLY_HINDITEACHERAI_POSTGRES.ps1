@@ -25,10 +25,10 @@ function Invoke-Psql {
 }
 function Get-Scalar {
     param([string]$Db, [string]$Sql, [hashtable]$Variables = @{})
-    $args = @("-A", "-t")
-    foreach ($key in $Variables.Keys) { $args += @("-v", "$key=$($Variables[$key])") }
-    $args += @("-c", $Sql)
-    return ((Invoke-Psql -Db $Db -Arguments $args) -join "").Trim()
+    $psqlArgs = @("-A", "-t")
+    foreach ($key in $Variables.Keys) { $psqlArgs += @("-v", "$key=$($Variables[$key])") }
+    $psqlArgs += @("-c", $Sql)
+    return ((Invoke-Psql -Db $Db -Arguments $psqlArgs) -join "").Trim()
 }
 function Set-AndVerifyChecksum {
     param([string]$ExpectedHash)
@@ -54,6 +54,8 @@ if (-not $role) { throw "Could not read PostgreSQL role privileges." }
 $roleParts = (($role -join "").Trim() -split "\|")
 if ($roleParts.Count -lt 3) { throw "Unexpected PostgreSQL role preflight response: $role" }
 $canCreateDb = ($roleParts[2].Trim() -eq "t")
+$serverVersion = Get-Scalar -Db "postgres" -Sql "SHOW server_version_num;"
+if ([int]$serverVersion -lt 160000) { throw "PostgreSQL 16 or later is required. Server reports version_num=$serverVersion." }
 $dbExists = Get-Scalar -Db "postgres" -Sql "SELECT 1 FROM pg_database WHERE datname = :'target_db';" -Variables @{target_db=$Database}
 if ($dbExists -eq "1") {
     Write-Host "Target database exists." -ForegroundColor Yellow
@@ -80,11 +82,13 @@ if ($dbExists -eq "1") {
         throw "Migration ledger exists but migration 001 is not recorded. Refusing to guess whether this is a partial or incompatible installation."
     }
     $existingObjects = Get-Scalar -Db $Database -Sql @"
-SELECT count(*)
-FROM pg_class c
-JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname NOT IN ('pg_catalog','information_schema')
-  AND c.relkind IN ('r','p','v','m','S');
+SELECT
+    (SELECT count(*) FROM pg_class c
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname NOT IN ('pg_catalog','information_schema','public')
+       AND c.relkind IN ('r','p','v','m','S'))
+  + (SELECT count(*) FROM pg_namespace
+     WHERE nspname NOT IN ('pg_catalog','information_schema','public'));
 "@
     if ($existingObjects -ne "0") { throw "Existing database contains application objects but has no HindiTeacherAI migration ledger. Refusing to modify it." }
     if (-not $AllowExistingEmptyDatabase) {
