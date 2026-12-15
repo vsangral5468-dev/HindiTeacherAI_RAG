@@ -7,6 +7,7 @@ from .adapter_bridge import build_manifest_from_parsed
 from .postgres_mapping import manifest_to_postgres_records
 
 EXTRACTION_METHOD = "bodhan_indicocr_ocr_cpu"
+NATIVE_EXTRACTION_METHOD = "pymupdf_native_text"
 
 class OCRBridgeError(RuntimeError):
     pass
@@ -18,9 +19,12 @@ def _file_hash(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-def _unit_id(source_hash: str, page: int, order: int, text: str) -> str:
+def _unit_id(source_hash: str, page: int, order: int, text: str,
+             *, prefix: str = "ocr") -> str:
     th = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    return "ocr:" + hashlib.sha256(f"{source_hash}|{page}|{order}|{th}".encode()).hexdigest()
+    return prefix + ":" + hashlib.sha256(
+        f"{source_hash}|{page}|{order}|{th}".encode()
+    ).hexdigest()
 
 def _default_engine(model: Path):
     sys.path.insert(0, str(model))
@@ -59,8 +63,27 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                 native = (page.get_text("text") or "").strip()
                 if native:
                     native_count += 1
-                    page_reports.append({"page_number": pn, "status": "NATIVE_TEXT_PRESENT_OCR_SKIPPED",
-                                         "native_text_chars": len(native), "evidence_units": 0})
+                    units.append(EvidenceUnit(
+                        unit_id=_unit_id(before, pn, 0, native, prefix="native"),
+                        text=native,
+                        locator=SourceLocator(
+                            kind="pdf_native_text",
+                            page_number=pn,
+                            page_label=str(pn),
+                        ),
+                        extraction_method=NATIVE_EXTRACTION_METHOD,
+                        language_code=language_code or "und",
+                        attributes={
+                            "extractor": "PyMuPDF",
+                            "native_text_character_count": len(native),
+                        },
+                    ))
+                    page_reports.append({
+                        "page_number": pn,
+                        "status": "NATIVE_TEXT_PRESENT_OCR_SKIPPED",
+                        "native_text_chars": len(native),
+                        "evidence_units": 1,
+                    })
                     continue
                 ocr_count += 1
                 pix = page.get_pixmap(dpi=dpi, alpha=False)
@@ -127,7 +150,7 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
             source_filename=source.name, source_sha256=before,
             mime_type="application/pdf", format="pdf", units=tuple(units),
             metadata={"page_count": len(page_reports),
-                "extraction_policy": "native text first; OCR only pages without native text",
+                "extraction_policy": "extract native text from every text-bearing page; run OCR only on pages without native text",
                 "ocr_engine": "Bodhan IndicOCR", "ocr_device": "cpu", "ocr_dpi": dpi})
         manifest = build_manifest_from_parsed(parsed_doc, title=title,
             document_type=document_type, language_code=language_code, metadata=metadata)
@@ -137,7 +160,9 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
         "sha256_after": after, "size_bytes": size, "unchanged": before == after},
         "model": {"name": "Bodhan IndicOCR", "path": str(model), "device": "cpu", "dpi": dpi},
         "timing_seconds": round(time.time()-started, 3), "page_count": len(page_reports),
-        "pages_native_text_skipped": native_count, "pages_ocr_attempted": ocr_count,
+        "pages_native_text_extracted": native_count,
+        "pages_native_text_ocr_skipped": native_count,
+        "pages_native_text_skipped": native_count,  # backward-compatible: OCR was skipped, not text extraction
         "evidence_unit_count": len(units), "pages": page_reports,
         "manifest": manifest, "postgres_records": records,
         "persistence": {"postgresql_written": False, "qdrant_written": False,
