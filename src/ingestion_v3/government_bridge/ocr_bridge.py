@@ -163,6 +163,7 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
         "pages_native_text_extracted": native_count,
         "pages_native_text_ocr_skipped": native_count,
         "pages_native_text_skipped": native_count,  # backward-compatible: OCR was skipped, not text extraction
+        "pages_ocr_attempted": ocr_count,
         "evidence_unit_count": len(units), "pages": page_reports,
         "manifest": manifest, "postgres_records": records,
         "persistence": {"postgresql_written": False, "qdrant_written": False,
