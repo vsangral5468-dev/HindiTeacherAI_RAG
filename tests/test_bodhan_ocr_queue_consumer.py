@@ -62,6 +62,20 @@ class BodhanOCRQueueConsumerTests(unittest.TestCase):
         }
         return queue, document, crop, crop_sha
 
+    def test_queue_document_ids_are_unique_and_support_government_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            queue = Path(temp) / "ocr_jobs.jsonl"
+            queue.write_text(
+                json.dumps({"document_id": "GOV_DOC_001"}) + "\\n"
+                + json.dumps({"document_id": "GOV_DOC_002"}) + "\\n"
+                + json.dumps({"document_id": "GOV_DOC_001"}) + "\\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                ocr_visual_regions.queue_document_ids(queue),
+                ["GOV_DOC_001", "GOV_DOC_002"],
+            )
+
     def test_valid_rag_queue_row_becomes_bodhan_target(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
