@@ -80,6 +80,7 @@ See docs/DOCUMENT_PROCESSING.md.
 - docs/MODEL_RUNTIME_32GB.md
 - docs/ROADMAP.md
 - docs/PHASE2_AUDIT_AND_EXECUTION_PLAN.md
+- docs/PHASE2_VISUAL_OCR_INTEGRATION.md
 
 ## Development status
 
@@ -100,4 +101,4 @@ The previous remote repository review was a static source audit. It did not exec
 
 ## Immediate next step
 
-Complete Phase 2 repository reconciliation and audit, verify the model runtime on the 32 GB target, then integrate and test Qwen3.5-9B as the selective visual model before any destructive data cleanup.
+Run the documented Bodhan OCR queue preflight and Qwen visual-queue preflight on the 32 GB target, then complete real-model validation, PostgreSQL/Qdrant publication, hybrid retrieval, and grounded-answer acceptance. Do not perform destructive corpus cleanup until the full Phase 2 acceptance suite passes and backups are verified.

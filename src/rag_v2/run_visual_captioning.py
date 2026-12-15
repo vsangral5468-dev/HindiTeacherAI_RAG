@@ -23,7 +23,7 @@ Do not invent labels, objects, arrows, values, or causal relationships. Separate
 Do not provide hidden reasoning or a chain of thought. Return one compact valid JSON object only."""
 
 USER_TEMPLATE = """/no_think
-Analyze this textbook visual region. Return a JSON object with exactly these keys:
+Analyze this textbook {visual_target}. Return a JSON object with exactly these keys:
 {{
   "visual_summary": "2-4 concise sentences describing what is visibly shown",
   "objects": ["visible objects/components"],
@@ -82,6 +82,7 @@ def _build_user_prompt(job: dict[str, Any]) -> str:
         "document_id": job["document_id"],
         "pdf_page_number": job["pdf_page_number"],
         "region_id": job["region_id"],
+        "visual_target": "page as a whole" if job.get("visual_scope") == "full_page" else "visual region",
         "candidate_visual_role": job.get("candidate_visual_role", "unknown"),
         "page_context": (job.get("page_context") or "[No selectable page text available]")[:1800],
     })
@@ -270,6 +271,7 @@ def process(limit: int | None, document_id: str | None, page: int | None,
                     "source_pdf_sha256": job.get("source_pdf_sha256"),
                     "pdf_page_number": job["pdf_page_number"],
                     "region_id": job["region_id"],
+                    "visual_scope": job.get("visual_scope", "region"),
                     "crop_sha256": job.get("crop_sha256"),
                     "crop_path": job.get("crop_path"),
                     "analysis_path": job.get("analysis_path"),

@@ -1,0 +1,12 @@
+﻿project_name: HindiTeacherAI_RAG
+version: 1.0
+llm_runtime: ollama
+llm_model: pending
+embedding_model: pending
+vector_database: qdrant
+keyword_database: sqlite_fts5
+ocr_engine: pending
+reranker: pending
+language: Hindi
+offline_mode: true
+teacher_approval_required: true

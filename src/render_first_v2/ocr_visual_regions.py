@@ -166,6 +166,143 @@ def collect_targets(
     return targets, dict(counts)
 
 
+def queue_document_ids(queue_path: Path) -> list[str]:
+    """Return stable, unique document IDs represented in a RAG OCR queue."""
+    if not queue_path.is_file():
+        raise FileNotFoundError(f"RAG OCR job queue missing: {queue_path}")
+    document_ids: list[str] = []
+    seen: set[str] = set()
+    with queue_path.open("r", encoding="utf-8-sig") as stream:
+        for line_no, line in enumerate(stream, start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid OCR queue JSON at {queue_path}:{line_no}") from exc
+            if not isinstance(row, dict):
+                raise TypeError(f"OCR queue row {line_no} must be an object")
+            doc_id = str(row.get("document_id") or "").strip()
+            if not doc_id:
+                raise ValueError(f"OCR queue row {line_no} has no document_id")
+            if doc_id not in seen:
+                seen.add(doc_id)
+                document_ids.append(doc_id)
+    return document_ids
+
+
+def _resolve_project_file(raw_path: str, label: str) -> Path:
+    candidate = Path(raw_path)
+    if not candidate.is_absolute():
+        candidate = PROJECT_ROOT / raw_path.replace("\\", "/")
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(PROJECT_ROOT.resolve())
+    except ValueError as exc:
+        raise RuntimeError(f"{label} path escapes the project root: {raw_path}") from exc
+    return resolved
+
+
+def collect_queued_targets(
+    queue_path: Path,
+    documents: dict[str, dict[str, Any]],
+    selected_pages: dict[str, list[int]],
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, int]]]:
+    """Load RAG V2 OCR jobs and revalidate every source, analysis and crop before OCR."""
+    if not queue_path.is_file():
+        raise FileNotFoundError(f"RAG OCR job queue missing: {queue_path}")
+
+    page_scope = {doc_id: set(pages) for doc_id, pages in selected_pages.items()}
+    counts: dict[str, Counter] = {doc_id: Counter() for doc_id in documents}
+    targets: list[dict[str, Any]] = []
+
+    with queue_path.open("r", encoding="utf-8-sig") as stream:
+        for line_no, line in enumerate(stream, start=1):
+            if not line.strip():
+                continue
+            try:
+                job = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid OCR queue JSON at {queue_path}:{line_no}") from exc
+            if not isinstance(job, dict):
+                raise TypeError(f"OCR queue row {line_no} must be an object")
+
+            doc_id = str(job.get("document_id") or "")
+            if doc_id not in documents:
+                continue
+            try:
+                page_number = int(job.get("pdf_page_number"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"OCR queue row {line_no} has an invalid page number") from exc
+            if page_number not in page_scope.get(doc_id, set()):
+                continue
+
+            document = documents[doc_id]
+            counts[doc_id]["all_regions"] += 1
+            counts[doc_id]["ocr_recommended"] += 1
+
+            if job.get("source_pdf_sha256") != document["sha256"]:
+                raise RuntimeError(f"OCR queue source hash mismatch: {doc_id} page {page_number}")
+            if job.get("status") != "pending_targeted_ocr":
+                raise RuntimeError(f"OCR queue row {line_no} is not a pending targeted OCR job")
+
+            region_id = str(job.get("region_id") or "")
+            if not region_id:
+                raise ValueError(f"OCR queue row {line_no} has no region_id")
+
+            analysis_path = _resolve_project_file(str(job.get("analysis_path") or ""), "analysis")
+            crop_path = _resolve_project_file(str(job.get("crop_path") or ""), "crop")
+            if not analysis_path.is_file() or not crop_path.is_file():
+                raise FileNotFoundError(f"OCR queue row {line_no} references a missing analysis or crop")
+
+            analysis_hash = sha256_file(analysis_path)
+            if not job.get("analysis_sha256") or analysis_hash != job["analysis_sha256"]:
+                raise RuntimeError(f"OCR queue analysis SHA-256 mismatch: {analysis_path}")
+            analysis = load_json(analysis_path)
+            if (
+                analysis.get("document_id") != doc_id
+                or int(analysis.get("pdf_page_number", -1)) != page_number
+                or analysis.get("source_pdf_sha256") != document["sha256"]
+                or str(analysis.get("region_id") or "") != region_id
+            ):
+                raise RuntimeError(f"OCR queue analysis identity mismatch: {analysis_path}")
+            if job.get("analysis_id") and analysis.get("analysis_id") != job["analysis_id"]:
+                raise RuntimeError(f"OCR queue analysis_id mismatch: {analysis_path}")
+
+            crop_hash = sha256_file(crop_path)
+            if (
+                not job.get("crop_sha256")
+                or crop_hash != job["crop_sha256"]
+                or crop_hash != analysis.get("crop_sha256")
+            ):
+                raise RuntimeError(f"OCR queue crop SHA-256 mismatch: {crop_path}")
+
+            region_sequence = int(
+                analysis.get("region_sequence", job.get("region_sequence", 0)) or 0
+            )
+            targets.append({
+                "document_id": doc_id,
+                "document_filename": job.get("document_filename") or document["filename"],
+                "pdf_path": str(document["pdf_path"]),
+                "source_pdf_sha256": document["sha256"],
+                "pdf_page_number": page_number,
+                "region_id": region_id,
+                "region_sequence": region_sequence,
+                "candidate_visual_role": job.get("candidate_visual_role") or "unclassified",
+                "ocr_may_be_needed": True,
+                "crop_path": relative_to_project(crop_path),
+                "crop_absolute_path": crop_path,
+                "crop_sha256": crop_hash,
+                "analysis_path": relative_to_project(analysis_path),
+                "analysis_sha256": analysis_hash,
+                "analysis_id": analysis.get("analysis_id"),
+                "geometry": analysis.get("geometry", {}),
+                "text_association": analysis.get("text_association", {}),
+            })
+
+    return targets, {doc_id: dict(value) for doc_id, value in counts.items()}
+
+
 def output_paths(target: dict[str, Any]) -> tuple[Path, Path]:
     base = OUTPUT_ROOT / target["document_id"] / "visual_region_ocr_v1" / "pages" / f"page_{target['pdf_page_number']:04d}"
     stem = f"region_{target['region_sequence']:03d}_{safe_name(target['region_id'])}"
@@ -196,8 +333,16 @@ def parse_args() -> argparse.Namespace:
         description="Run Bodhan IndicOCR on existing render-first visual-region crops."
     )
     parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all")
+    parser.add_argument(
+        "--document-id", action="append", default=None,
+        help="Additional stable document ID filter; may be supplied more than once.",
+    )
     parser.add_argument("--pilot", action="store_true", help="OCR all five regions on Chemistry 12/4 and English 21.")
     parser.add_argument("--selection", choices=("recommended", "all"), default="recommended")
+    parser.add_argument(
+        "--jobs-file", type=Path, default=None,
+        help="Optional RAG V2 OCR JSONL queue. Every source, analysis and crop hash is revalidated.",
+    )
     parser.add_argument("--model-dir", type=Path, default=DEFAULT_MODEL_DIR)
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--force", action="store_true", help="Re-run selected OCR regions, replacing only V1 OCR outputs.")
@@ -206,7 +351,26 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    document_ids = DOCUMENTS[args.document]
+    queue_path = None
+    if args.jobs_file:
+        queue_path = args.jobs_file
+        if not queue_path.is_absolute():
+            queue_path = PROJECT_ROOT / queue_path
+        queue_path = queue_path.resolve()
+        document_ids = queue_document_ids(queue_path)
+        if args.document_id:
+            requested_ids = set(args.document_id)
+            document_ids = [doc_id for doc_id in document_ids if doc_id in requested_ids]
+        elif args.document != "all":
+            allowed_ids = set(DOCUMENTS[args.document])
+            document_ids = [doc_id for doc_id in document_ids if doc_id in allowed_ids]
+        if not document_ids:
+            raise RuntimeError("No document IDs in the OCR queue matched the requested filters.")
+    elif args.document_id:
+        document_ids = list(dict.fromkeys(args.document_id))
+    else:
+        document_ids = DOCUMENTS[args.document]
+
     if not args.model_dir.is_dir():
         raise FileNotFoundError(f"Bodhan model directory not found: {args.model_dir}")
     if not (args.model_dir / "indic_ocr.py").is_file():
@@ -222,14 +386,24 @@ def main() -> int:
         document = documents[doc_id]
         validate_document_pdf(document)
         page_count = int(document["page_count"])
+        if args.pilot and doc_id not in PILOT_PAGES:
+            raise ValueError(
+                f"--pilot is defined only for the legacy Chemistry/English pilot documents, not {doc_id}."
+            )
         pages = PILOT_PAGES[doc_id] if args.pilot else list(range(1, page_count + 1))
         if any(page < 1 or page > page_count for page in pages):
             raise ValueError(f"Pilot page selection is outside registered page count for {doc_id}")
         selected_pages[doc_id] = pages
-        selection = "all" if args.pilot else args.selection
-        targets, counts = collect_targets(document, pages, selection)
-        document_counts[doc_id] = counts
-        all_targets.extend(targets)
+        if not args.jobs_file:
+            selection = "all" if args.pilot else args.selection
+            targets, counts = collect_targets(document, pages, selection)
+            document_counts[doc_id] = counts
+            all_targets.extend(targets)
+
+    if queue_path is not None:
+        all_targets, document_counts = collect_queued_targets(
+            queue_path, documents, selected_pages
+        )
 
     # Reject duplicate identities before writing.
     identity_keys = [(t["document_id"], t["pdf_page_number"], t["region_id"]) for t in all_targets]
@@ -290,7 +464,10 @@ def main() -> int:
         "started_at": utc_now(),
         "documents": document_ids,
         "selected_pages": selected_pages,
-        "selection_policy": "all_pilot_regions" if args.pilot else args.selection,
+        "selection_policy": (
+            "rag_v2_ocr_jobs" if queue_path is not None
+            else ("all_pilot_regions" if args.pilot else args.selection)
+        ),
         "model_dir": str(args.model_dir),
         "device": "cpu",
         "target_count": len(all_targets),
