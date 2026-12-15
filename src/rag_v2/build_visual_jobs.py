@@ -56,10 +56,15 @@ def build_full_page_fallback_job(
     except (OSError, ValueError, TypeError):
         return None, "render_artifact_invalid"
 
+    try:
+        metadata_page = int(metadata.get("pdf_page_number", -1))
+    except (TypeError, ValueError):
+        return None, "render_metadata_identity_mismatch"
     if (
         metadata.get("document_id") != document_id
-        or int(metadata.get("pdf_page_number", -1)) != pdf_page
+        or metadata_page != pdf_page
         or metadata.get("source_pdf_sha256") != source_sha
+        or render_manifest.get("document_id") not in (None, document_id)
     ):
         return None, "render_metadata_identity_mismatch"
 
