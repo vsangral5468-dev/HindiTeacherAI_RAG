@@ -32,6 +32,8 @@ def build() -> dict[str, Any]:
     jobs = []
     ocr_jobs = []
     skipped = Counter()
+    dual_routed_regions = 0
+    ocr_only_regions = 0
     docs = sorted(config.RENDER_FIRST_DIR.glob("DOC_*"))
     for doc_dir in docs:
         manifest_path = doc_dir / "visual_region_analysis_v1" / "analysis_manifest.json"
@@ -107,13 +109,13 @@ def build() -> dict[str, Any]:
 
                 if not routing["queue_for_visual"]:
                     if routing["queue_for_ocr"]:
-                        skipped["routed_to_targeted_ocr_only"] += 1
+                        ocr_only_regions += 1
                     else:
                         skipped[f"not_vlm_role:{role}"] += 1
                     continue
 
                 if routing["queue_for_ocr"]:
-                    skipped["dual_routed_to_targeted_ocr_and_vlm"] += 1
+                    dual_routed_regions += 1
                 jobs.append({
                     "job_id": f"{document_id}:p{pdf_page:04d}:r{region_id}",
                     "document_id": document_id,
@@ -152,8 +154,8 @@ def build() -> dict[str, Any]:
         "schema_version": "rag-visual-jobs-v1.0",
         "jobs": len(jobs),
         "targeted_ocr_jobs": len(ocr_jobs),
-        "dual_routed_regions": skipped.get("dual_routed_to_targeted_ocr_and_vlm", 0),
-        "ocr_only_regions": skipped.get("routed_to_targeted_ocr_only", 0),
+        "dual_routed_regions": dual_routed_regions,
+        "ocr_only_regions": ocr_only_regions,
         "jobs_by_role": dict(Counter(j["candidate_visual_role"] for j in jobs)),
         "missing_crop_paths": sum(1 for j in jobs if not j.get("crop_path") or not Path(j["crop_path"]).is_file()),
         "skipped": dict(skipped),
