@@ -28,10 +28,13 @@ def _default_engine(model: Path):
     return IndicOCR.from_pretrained(path=model, device="cpu")
 
 def _close(engine):
-    for attr in ("_ocr", "_layout"):
-        obj = getattr(engine, attr, None)
-        if obj is not None and callable(getattr(obj, "close", None)):
-            obj.close()
+    """Release Bodhan resources through its supported public lifecycle API."""
+    close = getattr(engine, "close", None)
+    if not callable(close):
+        raise OCRBridgeError(
+            "Bodhan IndicOCR instance does not expose the required public close() method."
+        )
+    close()
 
 def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                       document_type="unknown", title=None, metadata=None,
@@ -110,7 +113,8 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                 finally:
                     image_path.unlink(missing_ok=True)
     finally:
-        if engine is not None: _close(engine)
+        if engine is not None:
+            _close(engine)
 
     after = _file_hash(source)
     if before != after or source.stat().st_size != size:
