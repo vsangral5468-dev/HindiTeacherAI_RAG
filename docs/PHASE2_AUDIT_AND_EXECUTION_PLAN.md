@@ -279,3 +279,8 @@ The uploaded migration and installer were added to the audit branch. Migration 0
 This is a source-level change only. PowerShell execution, psql preflight, fresh-database installation, existing-database refusal, legacy-checksum recovery, rerun behavior, and rollback tests have **not** been executed in the user's Windows/PostgreSQL environment. Do not run with `-Apply` until the local branch is synchronized and the preflight output has been reviewed. The existing database is not assumed empty or disposable.
 
 P2-1 remains **IN PROGRESS** pending PowerShell syntax/runtime validation and disposable-database tests. No live database operation was performed by this change.
+
+- Migration 001 LF normalization: `c1e43888dc33a101a57f02b355b035ac8ca022cc`
+- Audit formatting correction: `55d471fd46e934f0d17fd69f92e4b70e1b5a65fa`
+
+Static source checks after these commits confirmed 13 migration table declarations, 31 index declarations, an explicit existing-empty-database opt-in, PostgreSQL 16 guard, checksum mismatch refusal, and no database-drop/truncate/delete command in the installer. These checks are not a substitute for executing the PowerShell script or applying the migration.
