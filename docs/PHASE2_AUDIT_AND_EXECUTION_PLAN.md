@@ -1,26 +1,14 @@
 # HindiTeacherAI_RAG — Repository Audit and Phase 2 Entry Plan
 
-Audit date: 2026-12-14  
-Audited ref: `main`  
-Audited commit: `838fbc12c447523b9ab4267ccda2ccfe47405cc1`  
-Working branch: `phase2/architecture-audit`
+Audit date: 2026-12-15  
+Audited base: `main` commit `838fbc12c447523b9ab4267ccda2ccfe47405cc1`  
+Working ref: `phase2/architecture-audit`
 
 ## 1. Executive status
 
-The GitHub `main` branch is a partial source checkpoint, not a complete project backup. Its recursive tree contains 53 blobs:
+The audit branch contains the source snapshot plus project vision, architecture, document-processing, 32 GB runtime, roadmap, and this execution plan. The code audit remains **static**: this environment can inspect and commit GitHub files but cannot execute the user's Windows PC, access its F: drive, run the local test suite, or connect to the user's PostgreSQL/Qdrant/model servers.
 
-| Area | Tracked files |
-|---|---:|
-| `src/ingestion_v3` | 20 |
-| `src/ocr` | 8 |
-| `src/rag_v2` | 12 |
-| `src/render_first_v2` | 11 |
-| Root Git configuration | 2 |
-| **Total** | **53** |
-
-The remote tree has no root README, dependency/lock files, tracked test suites, migration directory, deployment scripts, or legacy source directories. The local `git status` supplied by the owner showed many of these as untracked. They were not part of the 53-file commit and must be reconciled from the local working copy before the repository can be treated as complete.
-
-This audit is static and based on the GitHub snapshot plus terminal output supplied by the owner. Tests, PostgreSQL operations, Qdrant operations, model loading, and local filesystem state have not been executed by this audit.
+The original `main` snapshot had 53 blobs. The audit branch now adds documentation. This does not resolve the separate blocker that the owner's local untracked source, test, migration, requirements, lock, and Phase 2A/2E files have not yet been reconciled into GitHub.
 
 ## 2. Requirements to preserve
 
@@ -36,75 +24,77 @@ This audit is static and based on the GitHub snapshot plus terminal output suppl
 - No mathematics scope in this integration phase.
 - Do not delete the older vision model weights, historical results, source documents or derived OCR/visual data until the replacement is integrated, tested, switched into production and explicitly verified. The agreed later clean-slate step removes old source documents and their derived OCR/visual data, then ingests a fresh Hindi/English corpus. Preserve code, schemas, reusable scripts and comparison/audit reports.
 
-## 3. Confirmed findings from the remote snapshot
+## 3. Findings and implementation status
 
-### F-01 — Incomplete GitHub baseline (BLOCKER)
-Only the 53 files listed above are tracked remotely. The owner-provided local status lists untracked legacy source trees, tests, migrations, scripts, manifests, requirements/lock files, documentation and Phase 2A/Phase 2E artifacts. These are not present in the remote tree. Do not infer that ignored data/model folders are missing accidentally: the current .gitignore intentionally excludes local data, databases, model weights, backups, reports and wheelhouse content.
+| ID | Finding | Current state |
+|---|---|---|
+| F-01 | Remote source baseline incomplete; local untracked files are not reconciled | BLOCKER |
+| F-02 | OCR profiler used stale absolute paths and private cleanup fields | PATCHED ON AUDIT BRANCH; runtime test pending |
+| F-03 | OCR bridge closed private Bodhan internals | PATCHED ON AUDIT BRANCH; runtime test pending |
+| F-04 | Main adapter dispatcher supports PDF/DOCX/XLSX/CSV only; JPG/PNG path missing | OPEN |
+| F-05 | PDF native extraction and OCR bridge need one page-level orchestration workflow | OPEN |
+| F-06 | Gemma answer output is marked NOT_VALIDATED; no mandatory claim gate | OPEN |
+| F-07 | Inspected retrieval path is dense-only; PostgreSQL lexical retrieval/RRF missing | OPEN |
+| F-08 | PostgreSQL/Qdrant publication recovery not proven end-to-end | OPEN |
+| F-09 | Qwen 9B endpoint/model/runtime/memory lifecycle unverified on target PC | OPEN |
+| F-10 | Reproducible setup, complete test entry points, migrations and dependency locks absent from remote snapshot | BLOCKER |
 
-### F-02 — OCR profiler has stale machine-specific paths (CONFIRMED)
-`src/ocr/profile_bodhan_stages.py` in the remote commit still points to `E:\\AI_Workspace` and `data/ocr_test/page_020_150dpi.png`. The owner confirmed the project is on F: and found `data/processed/phase2e_step8_page1.png`. The profiler also accesses private `_ocr` and `_layout` fields for cleanup. Correct it to use project-relative/configurable paths, validate the image before model loading, and use Bodhan's public `IndicOCR.close()` after verifying the installed API. This local correction has not yet been pushed.
+### F-02 — OCR profiler
 
-### F-03 — OCR bridge cleanup uses private internals (CONFIRMED)
-`src/ingestion_v3/government_bridge/ocr_bridge.py` implements cleanup by closing private `_ocr` and `_layout` objects. The installed Bodhan package was inspected by the owner and exposes a public `IndicOCR.close()`. Replace the private-field cleanup with the public method and test exception paths.
+The profiler now accepts an image path and model directory through command-line arguments or environment variables (`BODHAN_PROFILE_IMAGE`, `BODHAN_MODEL_DIR`). It derives the project root from the script location for its default report directory, validates the image before loading the model, and calls the public `IndicOCR.close()` API. The former E: drive paths and hardcoded test image have been removed.
 
-### F-04 — Format coverage gap (CONFIRMED)
-`src/ingestion_v3/adapters/dispatch.py` dispatches PDF, DOCX, XLSX and CSV. JPG/PNG are not supported by this dispatcher. Image inputs therefore need an explicit image ingestion path with dimensions, hash, OCR text, coordinates and provenance.
+### F-03 — OCR bridge cleanup
 
-### F-05 — PDF adapter and OCR are separate paths (CONFIRMED)
-`src/ingestion_v3/adapters/pdf.py` is native-text-only and explicitly does not invoke OCR/rendering. The government OCR bridge separately handles pages without native text. Phase 2 must orchestrate these paths per page without duplicate evidence and without losing page-level provenance.
+The bridge now calls the public `IndicOCR.close()` method rather than reaching into private `_ocr` and `_layout` internals. It raises an explicit compatibility error if the installed engine does not expose the public method. Exception-path and real-engine validation are still required on the target machine.
 
-### F-06 — RAG generation is not claim-validated (CONFIRMED)
-`src/rag_v2/ask_gemma.py` defaults to `gemma3:4b`, retrieves evidence and prompts for source/page citations, but explicitly writes `validation_status: NOT_VALIDATED`. Retrieval and prompt instructions do not prove that each generated claim is supported. The citation/evidence validator must be integrated as a required post-generation gate.
+## 4. Remaining confirmed architecture gaps
 
-### F-07 — Retrieval is dense-only in the inspected path (CONFIRMED)
-`src/rag_v2/retrieve.py` embeds with BGE-M3 and queries the local Qdrant collection. The inspected path does not implement PostgreSQL lexical retrieval or reciprocal-rank fusion. Phase 2 must add and test hybrid lexical + dense retrieval and deterministic fusion while preserving source/evidence IDs.
+### F-04 — Image ingestion
 
-### F-08 — PostgreSQL/Qdrant publication is not proven end-to-end (OPEN)
-The repository contains a PostgreSQL store, manifest mapping, persistence coordinator, and Qdrant indexer. Static presence is not proof of atomic publication, idempotent retry, outbox/reconciliation, rollback or consistency across PostgreSQL and Qdrant. Existing local Phase 2A/2E artifacts and tests must be brought into the audit before altering schemas or persistence behavior.
+The dispatcher does not yet support JPG/PNG. This must not be solved by adding a dummy adapter that returns empty evidence. The image path must validate the image, preserve dimensions/orientation/hash, run Bodhan OCR with region provenance, optionally route visual-only tasks to Qwen, and emit the common evidence contract. The existing OCR bridge currently accepts PDF pages only, so the image adapter and OCR service boundary must be designed together.
 
-### F-09 — Qwen visual model configuration exists, runtime compatibility unverified (OPEN)
-`src/rag_v2/config.py` defaults the visual model to `qwen3.5-9b` and a local OpenAI-compatible endpoint. `run_visual_captioning.py` sends image+text requests and records a prompt version. The exact server, quantized model path, request compatibility, memory footprint, restart behavior and sequential loading policy have not been verified on the target PC.
+### F-05 — Page-wise PDF orchestration
 
-### F-10 — Reproducible setup and test entry points absent remotely (BLOCKER)
-No dependency manifests/lock files, complete test directories, migration scripts or startup scripts are tracked in this remote snapshot. These exist in the owner's local untracked listing and must be reviewed and added deliberately. No broad test suite was run as part of this remote static audit.
+The native PDF adapter and OCR bridge are separate. A single orchestration layer must decide per page whether native text is usable, OCR is required, or visual analysis adds value. It must prevent duplicate evidence and retain page-level provenance. Existing Phase 2A/2E local work must be reviewed before replacing or duplicating this orchestration.
 
-## 4. Architecture decisions for Phase 2
+### F-06 — Citation and claim validation
 
-Phase 2 is the production data foundation and integration phase. It is not permission to delete legacy code or user data.
+`ask_gemma.py` currently writes `validation_status: NOT_VALIDATED`. The validator implementation and tests referenced in prior local work are not in the currently reviewed GitHub tree. Do not invent an import path or implement a weaker replacement. First reconcile the actual validator source and tests, then wire it as a mandatory gate.
 
-1. Reconcile the complete local repository and legacy implementations into a reviewed source baseline.
-2. Review the existing PostgreSQL schema, migrations, Phase 2A adapter and Phase 2E bridge before proposing schema changes. PostgreSQL is the authoritative document/evidence registry.
-3. Define and validate the Indian Government document metadata model: document identity/hash, title and localized title, issuing organization/office, jurisdiction, document type, language(s), publication/effective status, dates, source URI, page count, provenance and lifecycle.
-4. Make ingestion deterministic and idempotent: native PDF text first; Bodhan OCR for image-only/scanned pages; DOCX/XLSX/CSV structured extraction; JPG/PNG image ingestion; selective Qwen visual descriptions for eligible visual regions.
-5. Preserve immutable source evidence and page/region coordinates. Keep AI-generated visual descriptions distinguishable from native/OCR text.
-6. Publish PostgreSQL records transactionally with a recoverable outbox/reconciliation path; index eligible evidence into Qdrant only after durable PostgreSQL identity is established.
-7. Implement hybrid retrieval: PostgreSQL lexical search + BGE-M3/Qdrant semantic search + reciprocal-rank fusion. Apply document/language/jurisdiction/status filters without dropping provenance.
-8. Generate answers with Gemma 3:4B using retrieved evidence; validate every citation/claim with the existing evidence validator. Unverified or unsupported claims must be marked/rejected, not silently accepted.
-9. Keep Qwen3.5-9B selective for visual interpretation. It does not replace Bodhan OCR, BGE-M3 or Gemma answer generation.
-10. Validate Hindi, English and mixed-language documents, tables, diagrams, scanned pages, duplicate uploads, changed-source conflicts, retries, partial failures and restart recovery on the target CPU-only machine.
+### F-07 — Hybrid retrieval
+
+The current `retrieve.py` path embeds the query with BGE-M3 and queries Qdrant. PostgreSQL lexical search and reciprocal-rank fusion are not implemented in this path. Before modifying retrieval, inspect the complete local schema/migrations and Phase 2A/2E files, then implement a single stable result contract and test filters, ranking, Hindi/English queries, exact identifiers, and duplicate evidence.
+
+### F-08 — Durable publication
+
+PostgreSQL and Qdrant are separate persistence systems. Their consistency requires idempotent writes, durable indexing jobs/outbox, retry and reconciliation, and failure-injection tests. The remote snapshot alone does not establish these guarantees.
+
+### F-09 — Qwen runtime
+
+The configured local endpoint is `http://127.0.0.1:8089/v1/chat/completions`. The actual server executable, model file, multimodal request compatibility, process ownership, startup/shutdown, memory peak, and sequential coexistence policy must be validated on the i9/32 GB Windows PC. Do not claim this gate passed based on configuration alone.
 
 ## 5. Phase 2 execution gates
 
 | Gate | Required evidence | State |
 |---|---|---|
-| P2-0 Complete source baseline | All active, legacy, tests, migrations, manifests and lock files inventoried and committed | BLOCKED |
-| P2-1 Schema and migration audit | Existing PostgreSQL schema + Phase 2A/2E reviewed; migration plan and rollback | NOT STARTED |
-| P2-2 Ingestion integration | PDF/DOCX/XLSX/CSV/JPG/PNG with stable IDs and page/region provenance | NOT STARTED |
-| P2-3 OCR/visual integration | Bodhan public cleanup; selective Qwen 9B; model lifecycle verified | NOT STARTED |
-| P2-4 Durable publication | PostgreSQL transaction + outbox/reconciliation + Qdrant consistency tests | NOT STARTED |
+| P2-0 Complete source baseline | All active/legacy code, tests, migrations, manifests, locks and Phase 2A/2E artifacts inventoried and committed | BLOCKED |
+| P2-1 Schema and migration audit | PostgreSQL schema + migrations reviewed; rollback plan tested | BLOCKED on P2-0 |
+| P2-2 Ingestion integration | PDF/DOCX/XLSX/CSV/JPG/PNG with stable IDs and source locations | NOT STARTED |
+| P2-3 OCR/visual integration | Bodhan public cleanup, Qwen 9B selective processing and model lifecycle verified | PATCHED, NOT TESTED |
+| P2-4 Durable publication | PostgreSQL transaction/outbox/reconciliation + Qdrant consistency tests | NOT STARTED |
 | P2-5 Hybrid retrieval | PostgreSQL lexical + Qdrant dense + RRF tests | NOT STARTED |
-| P2-6 Grounded generation | Gemma 3:4B + citation/evidence validation; unsupported claims rejected | NOT STARTED |
+| P2-6 Grounded generation | Gemma 3:4B + real citation/claim validator; unsupported claims rejected | BLOCKED on validator source reconciliation |
 | P2-7 End-to-end acceptance | Hindi/English corpus, recovery, provenance and performance tests on target PC | NOT STARTED |
-| P2-8 Clean-slate corpus reset | Only after P2-7 PASS; remove old source documents and derived OCR/visual data, then ingest fresh corpus | LOCKED |
+| P2-8 Clean-slate corpus reset | Only after P2-7 PASS; archive/backup and verified cleanup of old source and derived data | LOCKED |
 
-## 6. Immediate next actions
+## 6. Immediate actions
 
-1. Do not delete ignored folders or historical artifacts.
-2. From the local F: working copy, reconcile the untracked source/test/migration/docs/requirements files; first check secrets and private datasets, then stage the intended source files.
-3. Upload the complete source baseline to a review branch. Do not force-push or overwrite the existing main checkpoint.
-4. Run the existing tests and capture machine-readable results before changing the database schema.
-5. Correct the two confirmed Bodhan cleanup issues and stale profiler paths in a dedicated tested change.
-6. Review Phase 2A and Phase 2E migrations/persistence code before implementing hybrid retrieval or making schema changes.
+1. Reconcile the local untracked files from the user's F: working copy. Review secrets and private data before pushing.
+2. Review the real Phase 2A/2E schema, migrations, persistence code, validator source, tests, dependency manifests and startup scripts.
+3. Run tests locally and attach logs/results to the audit branch.
+4. Validate the two Bodhan cleanup patches with the installed package, including normal and exception paths.
+5. Only then implement page-wise PDF/image OCR orchestration, hybrid retrieval, and mandatory answer validation against the real schema and validator.
+6. Keep all source documents, old OCR/visual outputs, model weights, and database state intact until the final acceptance gate and explicit clean-slate approval.
 
 ## 7. Explicit non-goals for this phase
 
