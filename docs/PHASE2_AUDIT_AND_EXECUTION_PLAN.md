@@ -104,3 +104,43 @@ The configured local endpoint is `http://127.0.0.1:8089/v1/chat/completions`. Th
 - No deletion of legacy code before comparison and migration sign-off.
 - No deletion of model weights or old document/OCR/visual data before the final acceptance gate.
 - No Docker deployment.
+
+
+## 8. Local inventory received on 2026-12-15
+
+The owner supplied a Git Bash inventory from `F:\\AI_Workspace\\Projects\\HindiTeacherAI_RAG`. This is evidence of local file presence only; it is not evidence that these files have passed tests or are safe to publish.
+
+### Confirmed local additions not yet tracked
+
+- Phase 2A: `PHASE2A_POSTGRES_ADAPTER/` contains a README, PostgreSQL requirement, verification script, a PostgreSQL store implementation and a unit test.
+- Phase 2E Step 3: `Phase2E_Step3_PostgreSQL_Mapping/` contains an installer, README, mapping implementation and mapping test.
+- PostgreSQL: `migrations/phase2/001_initial_national_document_schema.sql`, `actual_schema_snapshot.sql`, and `APPLY_HINDITEACHERAI_POSTGRES.ps1`.
+- Validation: `citation_validator.py`, `citation_quality_validator_v2.py`, `semantic_nli_validator.py`, `semantic_nli_validator_v2.py`, plus validator tests and NLI setup/verification scripts.
+- Tests: `tests/`, `tests_ingestion_v3/`, `tests_phase2e/`, `tests_step21c2/`, and `tests_step21c3/`.
+- Dependencies: `requirements-ocr-download.txt`, `requirements-ocr-lock.txt`, `requirements-rag-lock.txt`, and the Phase 2A PostgreSQL requirement.
+- Startup and operational scripts: root BAT/PS1 files and numerous scripts under `scripts/`.
+
+### Local Git state and immediate cautions
+
+- The inventory reports the local checkout on `main` at `838fbc1`, tracking `origin/main`. The remote `phase2/architecture-audit` branch exists at `1652fb0f7c7a07ce67af581eb02470e29b7f9c8c`, but was not present in the local checkout's displayed remote-tracking refs at inventory time.
+- The tracked local change to `src/ocr/profile_bodhan_stages.py` is **not** the audited portability patch. It restores hardcoded E: drive model paths and accesses private parser internals. Do not stage this version. Restore the audited version from the audit branch after fetching it, or manually reapply the reviewed patch; retain a backup of the local file first.
+- The two local SQLite files found under `data/database/` and `database/metadata/` are runtime databases and must remain untracked.
+- The lockfile display contains suspicious leading replacement/BOM characters on the first package line. Validate encoding and parseability before committing either lockfile.
+- The OCR lock and RAG lock are pinned package inventories, not proof of a reproducible clean install. Verify Python version, platform markers, wheel availability and dependency consistency before treating them as authoritative.
+- The Phase 2A and Phase 2E mapping folders contain copies of files also present under the main `src/` and `tests_phase2e/` trees. Compare hashes/diffs and select one canonical implementation; do not commit duplicate parallel source trees without documenting why.
+- The local inventory also lists temporary/ambiguous artifacts such as `tatus --short`, `new architecutre.txt`, `strutured ocr.txt`, `*.before_9b_testfix`, and generated audit JSON. Exclude these from staging unless a deliberate review establishes their value and safe content.
+- The local `.gitignore` excludes private data, model weights, databases, logs, backups, and generated outputs. Keep those protections. Do not force-add ignored data.
+
+### Revised P2-0 reconciliation plan
+
+1. Fetch origin and verify the remote audit branch locally. Create a separate local integration branch from `phase2/architecture-audit`; do not commit these additions to `main`.
+2. Preserve the modified profiler file outside the worktree, then restore/reapply the audited portable implementation.
+3. Compare the Phase 2A and Phase 2E duplicate source/test files against canonical `src/` and `tests_*` paths. Keep one canonical copy.
+4. Inspect SQL migration order, idempotency, destructive statements, schema snapshot provenance, and rollback behavior before staging.
+5. Inspect all validator implementations and tests; choose the authoritative validator based on behavior and test coverage, not filename or version number alone.
+6. Validate dependency lock encodings and installability in clean, isolated environments. Do not combine OCR and RAG environments without a compatibility review.
+7. Review startup scripts for absolute drive paths, embedded credentials, unsafe cleanup commands, model/database deletion, and assumptions about services.
+8. Stage only reviewed source, migrations, tests, dependency manifests, documentation, and safe scripts. Run the complete applicable local test suite before commit and record exact commands/results.
+9. Keep runtime databases, private corpus files, OCR/visual outputs, model weights, logs, backups, and generated per-document reports out of Git.
+
+P2-0 remains **BLOCKED** until the above review, local test execution, and commit verification are complete. No local tests or database operations were performed by this remote audit.
