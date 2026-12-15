@@ -273,7 +273,7 @@ INSERT INTO htdoc.schema_migrations(migration_id, description, checksum_sha256)
 VALUES (
     '001_initial_national_document_schema',
     'Initial national multilingual government document schema',
-    :'migration_checksum'
+    'GENERATED_BY_APPLY_SCRIPT'
 )
 ON CONFLICT (migration_id) DO NOTHING;
 
