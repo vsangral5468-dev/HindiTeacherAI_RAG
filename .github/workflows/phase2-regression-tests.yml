@@ -1,6 +1,7 @@
 name: Phase 2 Python regression tests
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - phase2/visual-routing-fix
