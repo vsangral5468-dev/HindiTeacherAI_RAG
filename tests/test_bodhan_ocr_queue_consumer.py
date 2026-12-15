@@ -66,9 +66,9 @@ class BodhanOCRQueueConsumerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             queue = Path(temp) / "ocr_jobs.jsonl"
             queue.write_text(
-                json.dumps({"document_id": "GOV_DOC_001"}) + "\\n"
-                + json.dumps({"document_id": "GOV_DOC_002"}) + "\\n"
-                + json.dumps({"document_id": "GOV_DOC_001"}) + "\\n",
+                json.dumps({"document_id": "GOV_DOC_001"}) + "\n"
+                + json.dumps({"document_id": "GOV_DOC_002"}) + "\n"
+                + json.dumps({"document_id": "GOV_DOC_001"}) + "\n",
                 encoding="utf-8",
             )
             self.assertEqual(
