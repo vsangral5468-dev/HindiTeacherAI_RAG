@@ -252,3 +252,30 @@ The canonical `persistence.py` defaults to dry-run, writes document/pages/eviden
 | P2-1 schema and migration audit | IN PROGRESS; not accepted until installer fix and disposable-DB validation |
 
 No migration was executed and no existing database, Qdrant collection, corpus, OCR output or model file was changed by this review.
+
+## 11. PostgreSQL installer correction — 2026-12-15
+
+The uploaded migration and installer were added to the audit branch. Migration 001 was preserved byte-for-byte from the supplied SQL; the checksum is recorded by the installer after successful transactional DDL rather than changing the migration SQL text.
+
+### Installer changes committed
+
+- `migrations/phase2/APPLY_HINDITEACHERAI_POSTGRES.ps1` validates the database name against a conservative identifier pattern and uses psql variable quoting for the database-existence lookup.
+- The script checks PostgreSQL 16+, required executable/SQL files, and the current role's CREATEDB capability before creating a database.
+- A missing target database is created only when `-Apply` is supplied.
+- An existing database is never automatically migrated. A matching migration ID and exact SHA-256 produce a no-op. A checksum mismatch, missing migration row, or existing application objects without a migration ledger causes a hard stop.
+- An existing empty database requires the separate `-AllowExistingEmptyDatabase` opt-in.
+- The migration checksum is written only after the migration SQL succeeds. A legacy placeholder can be repaired only after the expected 13-table/31-index inventory, search trigger, and outbox sequence are verified.
+- The installer does not drop databases or delete data. If a newly created database's migration fails, the database is left in place for inspection rather than automatically dropped.
+
+### Commits
+
+- Migration 001 added: `e71b1e55748cb1afe8fc4c2426ba3c4d6b4c6022`
+- Migration 001 restored unchanged: `ddc17d22ae8ddf61667e2276f8d6ca85f76a960a`
+- Initial installer hardening: `8d75e8ed6d78c40bde89d652f3d35989a4d185f8`
+- Additional PostgreSQL version and empty-database checks: `10b011e4ce1453be3bd827fa4849f56f37c029b1
+
+### Validation status
+
+This is a source-level change only. PowerShell execution, psql preflight, fresh-database installation, existing-database refusal, legacy-checksum recovery, rerun behavior, and rollback tests have **not** been executed in the user's Windows/PostgreSQL environment. Do not run with `-Apply` until the local branch is synchronized and the preflight output has been reviewed. The existing database is not assumed empty or disposable.
+
+P2-1 remains **IN PROGRESS** pending PowerShell syntax/runtime validation and disposable-database tests. No live database operation was performed by this change.
