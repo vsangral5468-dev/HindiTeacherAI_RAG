@@ -1,0 +1,113 @@
+# Secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+secrets/
+credentials/
+
+# Databases and vector indexes
+*.db
+*.sqlite
+*.sqlite3
+*.wal
+*.shm
+data/database/
+database/
+qdrant_storage/
+
+# Private documents and datasets
+data/input_documents/
+data/processed_documents/
+data/processed/
+*.pdf
+*.docx
+*.xlsx
+*.xls
+*.csv
+
+# AI models and weights
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.bin
+models/
+
+# Backups and archives
+backups/
+_backups/
+*.bak
+*.zip
+*.7z
+
+# Runtime and generated output
+logs/
+exports/
+reports/
+wheelhouse/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+env/
+node_modules/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Generated OCR and visual outputs
+**/ocr_output/
+**/ocr_results/
+**/visual_output/
+**/visual_results/
+**/temp/
+**/tmp/
+**/cache/
+
+# Sensitive configuration and local machine paths
+*.local
+*.secret
+# Entire local data directory - never upload project data by default
+data/
+
+# Local Git inventory
+git_file_inventory.txt
+
+# Generated test and diagnostic artifacts
+*.jsonl
+*.log
+cat >> .gitignore <<'EOF'
+
+# All backup variants
+*.bak*
+*.backup*
+*.old
+*.orig
+
+# Python bytecode
+*.pyc
+*.pyo
+
+# Local environment files
+.env
+.env.*
+EOF
+# Additional local and generated files
+*.bak*
+*.backup*
+*.old
+*.orig
+*.pyc
+*.pyo
+*.log
+*.jsonl
+git_file_inventory.txt
