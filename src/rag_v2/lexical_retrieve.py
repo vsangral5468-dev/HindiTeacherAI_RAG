@@ -59,9 +59,6 @@ def run_lexical(
     conn = connect()
     try:
         rows = conn.execute(sql, params).fetchall()
-        names = [column.name for column in conn.execute(
-            "SELECT * FROM htrag.rag_chunks LIMIT 0"
-        ).description]
         # Query rows are tuples under the default psycopg row factory.
         return [dict(zip(
             ["stable_chunk_key","chunk_id","document_id","page_id","evidence_id",
