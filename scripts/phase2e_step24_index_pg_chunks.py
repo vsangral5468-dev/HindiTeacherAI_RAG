@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import argparse
+import json
+import uuid
+import urllib.request
+
+from qdrant_client import QdrantClient, models
+
+from src.rag_v2 import config
+from src.rag_v2.postgres_store import connect
+
+POINT_NAMESPACE = "hindi-teacher-rag-v2-chunk:"
+
+
+def embed(texts: list[str]) -> list[list[float]]:
+    body = json.dumps({"model": config.EMBED_MODEL, "input": texts}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(config.OLLAMA_EMBED_URL, data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=300) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    vectors = result.get("embeddings")
+    if not isinstance(vectors, list) or len(vectors) != len(texts):
+        raise RuntimeError("Embedding response count mismatch.")
+    for vector in vectors:
+        if not isinstance(vector, list) or len(vector) != config.VECTOR_SIZE:
+            raise RuntimeError("Embedding vector dimension mismatch.")
+    return vectors
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Index persisted PostgreSQL chunks into Qdrant.")
+    ap.add_argument("--batch-size", type=int, default=8)
+    ap.add_argument("--apply", action="store_true", help="Write points to Qdrant and mark chunks indexed.")
+    ap.add_argument("--document-id")
+    args = ap.parse_args()
+    if not 1 <= args.batch_size <= 32:
+        raise ValueError("batch-size must be between 1 and 32.")
+    conn = connect()
+    client = QdrantClient(path=str(config.QDRANT_DIR))
+    try:
+        if not client.collection_exists(config.COLLECTION):
+            raise RuntimeError(f"Qdrant collection {config.COLLECTION} does not exist; refusing to create a replacement.")
+        where = "WHERE indexing_status IN ('pending','failed')" + (" AND document_id = %s" if args.document_id else "")
+        params = (args.document_id,) if args.document_id else ()
+        rows = conn.execute(f"""
+            SELECT stable_chunk_key, document_id, evidence_id, page_id, chunk_text,
+                   evidence_type, language_code, corpus_version
+            FROM htrag.rag_chunks {where}
+            ORDER BY document_id, chunk_index, stable_chunk_key
+        """, params).fetchall()
+        if not args.apply:
+            print(json.dumps({"status":"DRY_RUN","pending_chunks":len(rows),
+                "qdrant_collection":config.COLLECTION,"writes":False},indent=2))
+            return
+        indexed = 0
+        for start in range(0, len(rows), args.batch_size):
+            batch = rows[start:start + args.batch_size]
+            vectors = embed([r[4] for r in batch])
+            points = []
+            for row, vector in zip(batch, vectors):
+                stable_key, doc_id, evidence_id, page_id, chunk_text, kind, language, corpus = row
+                point_id = uuid.uuid5(uuid.NAMESPACE_URL, POINT_NAMESPACE + stable_key)
+                points.append(models.PointStruct(id=str(point_id), vector=vector, payload={
+                    "stable_chunk_key": stable_key, "document_id": str(doc_id),
+                    "evidence_id": str(evidence_id) if evidence_id else None,
+                    "page_id": str(page_id) if page_id else None,
+                    "content": chunk_text, "evidence_type": kind,
+                    "language_code": language, "corpus_version": corpus,
+                }))
+            client.upsert(collection_name=config.COLLECTION, points=points, wait=True)
+            with conn.transaction():
+                for point in points:
+                    conn.execute("""
+                        UPDATE htrag.rag_chunks
+                        SET qdrant_point_id = %s, indexing_status = 'indexed',
+                            indexing_error = NULL, updated_at = now()
+                        WHERE stable_chunk_key = %s
+                    """, (uuid.UUID(point.id), point.payload["stable_chunk_key"]))
+            indexed += len(points)
+        print(json.dumps({"status":"INDEXED","indexed_chunks":indexed,
+            "qdrant_collection":config.COLLECTION,"collection_recreated":False},indent=2))
+    finally:
+        client.close()
+        conn.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+import argparse
+from typing import Any
+
+from qdrant_client import QdrantClient, models
+
+from . import config
+from .lexical_retrieve import run_lexical
+from .retrieve import embed_query
+
+
+def reciprocal_rank_fusion(
+    lexical: list[dict[str, Any]],
+    dense: list[dict[str, Any]],
+    limit: int,
+    k: int = 60,
+) -> list[dict[str, Any]]:
+    """Fuse lexical and dense rankings by canonical stable_chunk_key."""
+    if not 1 <= limit <= 50:
+        raise ValueError("limit must be between 1 and 50.")
+    fused: dict[str, dict[str, Any]] = {}
+    for channel, rows in (("lexical", lexical), ("dense", dense)):
+        for rank, row in enumerate(rows, 1):
+            key = row.get("stable_chunk_key")
+            if not isinstance(key, str) or not key:
+                # Dense points created before the PostgreSQL bridge are not
+                # silently merged by unrelated record IDs.
+                continue
+            item = fused.setdefault(key, {"stable_chunk_key": key, "rrf_score": 0.0,
+                                          "retrieval_channels": [], "lexical": None, "dense": None})
+            item["rrf_score"] += 1.0 / (k + rank)
+            item["retrieval_channels"].append(channel)
+            item[channel] = row
+    ranked = sorted(fused.values(), key=lambda x: (-x["rrf_score"], x["stable_chunk_key"]))
+    return ranked[:limit]
+
+
+def run(
+    question: str,
+    limit: int = 8,
+    document_id: str | None = None,
+    evidence_type: str | None = None,
+) -> list[dict[str, Any]]:
+    query = question.strip()
+    if not query:
+        raise ValueError("Question must not be empty.")
+    if not 1 <= limit <= 50:
+        raise ValueError("limit must be between 1 and 50.")
+
+    lexical = run_lexical(query, limit=limit * 3,
+                          document_id=document_id, evidence_type=evidence_type)
+    vector = embed_query(query)
+    conditions = []
+    if document_id:
+        conditions.append(models.FieldCondition(key="document_id",
+            match=models.MatchValue(value=document_id)))
+    if evidence_type:
+        conditions.append(models.FieldCondition(key="evidence_type",
+            match=models.MatchValue(value=evidence_type)))
+    qfilter = models.Filter(must=conditions) if conditions else None
+
+    if not config.QDRANT_DIR.exists():
+        raise FileNotFoundError(f"RAG V2 Qdrant store not found: {config.QDRANT_DIR}")
+    client = QdrantClient(path=str(config.QDRANT_DIR))
+    try:
+        if not client.collection_exists(config.COLLECTION):
+            raise RuntimeError(f"Qdrant collection {config.COLLECTION} does not exist.")
+        response = client.query_points(collection_name=config.COLLECTION, query=vector,
+                                       query_filter=qfilter, limit=limit * 3,
+                                       with_payload=True)
+        dense = []
+        for point in response.points:
+            payload = point.payload or {}
+            stable_key = payload.get("stable_chunk_key")
+            if not stable_key:
+                continue
+            dense.append({
+                "stable_chunk_key": stable_key,
+                "dense_score": float(point.score),
+                "content": payload.get("content"),
+                "record_id": payload.get("record_id"),
+                "document_id": payload.get("document_id"),
+                "document_filename": payload.get("document_filename"),
+                "pdf_page_number": payload.get("pdf_page_number"),
+                "evidence_type": payload.get("evidence_type"),
+                "region_id": payload.get("region_id"),
+            })
+    finally:
+        client.close()
+
+    fused = reciprocal_rank_fusion(lexical, dense, limit)
+    print(f"HYBRID retrieval: lexical={len(lexical)} dense={len(dense)} fused={len(fused)}")
+    for i, item in enumerate(fused, 1):
+        source = item.get("lexical") or item.get("dense") or {}
+        print(f"\n[{i}] RRF={item['rrf_score']:.6f} channels={','.join(item['retrieval_channels'])}")
+        print("Document:", source.get("document_title") or source.get("document_filename"))
+        print("Page:", source.get("page_number") or source.get("pdf_page_number"))
+        print("Type:", source.get("evidence_type"))
+        print(source.get("content") or "[No chunk text]")
+    return fused
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Hybrid PostgreSQL + Qdrant RAG V2 retrieval.")
+    parser.add_argument("question")
+    parser.add_argument("--limit", type=int, default=8)
+    parser.add_argument("--document-id")
+    parser.add_argument("--evidence-type")
+    args = parser.parse_args()
+    run(args.question, args.limit, args.document_id, args.evidence_type)
+
+
+if __name__ == "__main__":
+    main()
