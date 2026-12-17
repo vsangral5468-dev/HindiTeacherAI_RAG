@@ -41,17 +41,26 @@ def main() -> None:
     try:
         if not client.collection_exists(config.COLLECTION):
             raise RuntimeError(f"Qdrant collection {config.COLLECTION} does not exist; refusing to create a replacement.")
-        where = "WHERE indexing_status IN ('pending','failed')" + (" AND document_id = %s" if args.document_id else "")
+        where = "WHERE c.indexing_status IN ('pending','failed')" + (" AND c.document_id = %s" if args.document_id else "")
         params = (args.document_id,) if args.document_id else ()
         rows = conn.execute(f"""
-            SELECT stable_chunk_key, document_id, evidence_id, page_id, chunk_text,
-                   evidence_type, language_code, corpus_version
-            FROM htrag.rag_chunks {where}
-            ORDER BY document_id, chunk_index, stable_chunk_key
+            SELECT c.stable_chunk_key, c.document_id, c.evidence_id, c.page_id,
+                   c.chunk_text, c.evidence_type, c.language_code, c.corpus_version,
+                   c.chunk_index, COALESCE(p.page_number, e.page_number) AS page_number,
+                   d.title AS document_title, d.source_filename
+            FROM htrag.rag_chunks c
+            JOIN htdoc.documents d ON d.document_id = c.document_id
+            LEFT JOIN htdoc.document_pages p ON p.page_id = c.page_id
+            LEFT JOIN htdoc.evidence_records e ON e.evidence_id = c.evidence_id
+            {where}
+            ORDER BY c.document_id, c.chunk_index, c.stable_chunk_key
         """, params).fetchall()
         if not args.apply:
             print(json.dumps({"status":"DRY_RUN","pending_chunks":len(rows),
-                "qdrant_collection":config.COLLECTION,"writes":False},indent=2))
+                "qdrant_collection":config.COLLECTION,"writes":False,
+                "payload_fields":["stable_chunk_key","document_id","evidence_id","page_id",
+                                  "chunk_index","page_number","evidence_type","language_code",
+                                  "corpus_version","document_title","document_filename"]},indent=2))
             return
         indexed = 0
         for start in range(0, len(rows), args.batch_size):
@@ -59,14 +68,17 @@ def main() -> None:
             vectors = embed([r[4] for r in batch])
             points = []
             for row, vector in zip(batch, vectors):
-                stable_key, doc_id, evidence_id, page_id, chunk_text, kind, language, corpus = row
+                (stable_key, doc_id, evidence_id, page_id, chunk_text, kind, language,
+                 corpus, chunk_index, page_number, document_title, document_filename) = row
                 point_id = uuid.uuid5(uuid.NAMESPACE_URL, POINT_NAMESPACE + stable_key)
                 points.append(models.PointStruct(id=str(point_id), vector=vector, payload={
                     "stable_chunk_key": stable_key, "document_id": str(doc_id),
                     "evidence_id": str(evidence_id) if evidence_id else None,
                     "page_id": str(page_id) if page_id else None,
+                    "chunk_index": chunk_index, "page_number": page_number,
                     "content": chunk_text, "evidence_type": kind,
                     "language_code": language, "corpus_version": corpus,
+                    "document_title": document_title, "document_filename": document_filename,
                 }))
             client.upsert(collection_name=config.COLLECTION, points=points, wait=True)
             with conn.transaction():
