@@ -19,6 +19,7 @@ from common import (
     relative_to_project,
     sha256_bytes,
     sha256_file,
+    safe_document_folder_name,
     utc_now,
 )
 
@@ -262,7 +263,8 @@ def render_one_page(
 ) -> dict:
     source_pdf: Path = document["pdf_path"]
     source_hash = document["sha256"]
-    doc_output = OUTPUT_ROOT / document["id"]
+    doc_folder = safe_document_folder_name(document["id"])
+    doc_output = OUTPUT_ROOT / doc_folder
     pages_dir = doc_output / "pages"
     image_path = pages_dir / f"page_{page_number:04d}.png"
     metadata_path = pages_dir / f"page_{page_number:04d}.json"
@@ -344,11 +346,11 @@ def render_one_page(
         image_placements = extract_image_placement_metadata(page)
         canonical_candidate = (
             PROJECT_ROOT / "data" / "processed_documents" / "canonical_pages"
-            / document["id"] / f"page_{page_number:04d}.json"
+            / doc_folder / f"page_{page_number:04d}.json"
         )
         native_candidate = (
             PROJECT_ROOT / "data" / "processed_documents" / "native_extraction"
-            / document["id"] / f"page_{page_number:04d}.json"
+            / doc_folder / f"page_{page_number:04d}.json"
         )
 
         page_meta = {
