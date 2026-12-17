@@ -13,6 +13,19 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_ROOT = PROJECT_ROOT / "data" / "processed_documents" / "render_first_v2"
 
 
+
+def safe_document_folder_name(document_id: str) -> str:
+    """Return a stable Windows-safe folder name without changing document identity."""
+    value = str(document_id).strip()
+    if not value:
+        raise ValueError("Document ID must be non-empty.")
+    if value.startswith("sha256:"):
+        value = "sha256_" + value[len("sha256:"):]
+    return "".join(
+        "_" if char in '<>:"/\\|?*' or ord(char) < 32 else char
+        for char in value
+    ).rstrip(" .")
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
