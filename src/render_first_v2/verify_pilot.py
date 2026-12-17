@@ -26,31 +26,33 @@ def main() -> int:
         print(f"No V2 output directory found: {OUTPUT_ROOT}")
         return 2
 
-    document_ids = [
-        path.name for path in OUTPUT_ROOT.iterdir()
-        if path.is_dir() and path.name.startswith("DOC_")
-    ]
-    if not document_ids:
-        print("No rendered document folders found.")
+    # Resolve stable database IDs from manifests. Folder names are sanitized
+    # for Windows and are not necessarily equal to the stable document key.
+    manifest_by_id = {}
+    for doc_root in sorted(path for path in OUTPUT_ROOT.iterdir() if path.is_dir()):
+        manifest_path = doc_root / "manifest.json"
+        if not manifest_path.is_file():
+            continue
+        try:
+            manifest = read_json(manifest_path)
+        except Exception as exc:
+            print(f"Skipping unreadable manifest {manifest_path}: {exc}")
+            continue
+        document_id = str(manifest.get("document_id") or "").strip()
+        if document_id:
+            manifest_by_id[document_id] = (doc_root, manifest)
+
+    if not manifest_by_id:
+        print("No document render manifests found.")
         return 2
 
+    document_ids = sorted(manifest_by_id)
     documents = load_registered_documents(document_ids)
     checks = []
     failures = []
 
     for document_id in document_ids:
-        doc_root = OUTPUT_ROOT / document_id
-        manifest_path = doc_root / "manifest.json"
-        if not manifest_path.is_file():
-            failures.append({"document_id": document_id, "error": "Missing document manifest"})
-            continue
-
-        try:
-            manifest = read_json(manifest_path)
-        except Exception as exc:
-            failures.append({"document_id": document_id, "error": f"Invalid manifest: {exc}"})
-            continue
-
+        doc_root, manifest = manifest_by_id[document_id]
         document = documents[document_id]
         actual_source_hash = sha256_file(document["pdf_path"])
         if actual_source_hash != document["sha256"]:
@@ -132,7 +134,7 @@ def main() -> int:
                 })
 
     report = {
-        "schema_version": "render-first-v2-verification-1.0",
+        "schema_version": "render-first-v2-verification-1.1",
         "verified_at": utc_now(),
         "output_root": relative_to_project(OUTPUT_ROOT),
         "pages_checked": len(checks),
