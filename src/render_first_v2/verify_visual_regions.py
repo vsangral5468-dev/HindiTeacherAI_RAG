@@ -14,6 +14,7 @@ from common import (
     load_registered_documents,
     relative_to_project,
     sha256_file,
+    safe_document_folder_name,
     utc_now,
 )
 
@@ -49,7 +50,7 @@ def main() -> int:
 
     for document_id in document_ids:
         document = documents[document_id]
-        doc_root = OUTPUT_ROOT / document_id / "visual_regions_v1"
+        doc_root = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_regions_v1"
         manifest_path = doc_root / "manifest.json"
         if not manifest_path.is_file():
             failures.append({"document_id": document_id, "error": "Visual-region manifest is missing"})
