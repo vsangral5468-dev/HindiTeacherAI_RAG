@@ -37,9 +37,9 @@ def _detect_language(text: str) -> str:
     devanagari = latin = 0
     for char in text:
         code = ord(char)
-        if 0x0900 <= code <= 0x097F:
+        if unicodedata.category(char).startswith("L") and 0x0900 <= code <= 0x097F:
             devanagari += 1
-        elif ("a" <= char.lower() <= "z"):
+        elif char.isascii() and char.isalpha():
             latin += 1
     total = devanagari + latin
     if total < 8:
