@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from common import OUTPUT_ROOT, PROJECT_ROOT, atomic_write_json, load_registered_documents, sha256_file, utc_now
+from common import OUTPUT_ROOT, PROJECT_ROOT, atomic_write_json, load_registered_documents, safe_document_folder_name, sha256_file, utc_now
 
 ALGORITHM_VERSION = "visual-region-analysis-v1.0"
 DOCUMENTS = {
@@ -43,9 +43,9 @@ def main() -> int:
     for document_id in document_ids:
         document = documents[document_id]
         source_hash = sha256_file(document["pdf_path"])
-        doc_root = OUTPUT_ROOT / document_id / "visual_region_analysis_v1"
+        doc_root = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_region_analysis_v1"
         manifest_path = doc_root / "analysis_manifest.json"
-        region_manifest_path = OUTPUT_ROOT / document_id / "visual_regions_v1" / "manifest.json"
+        region_manifest_path = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_regions_v1" / "manifest.json"
         if source_hash != document["sha256"]:
             failures.append({"document_id": document_id, "error": "Source PDF no longer matches registry hash"})
             continue
