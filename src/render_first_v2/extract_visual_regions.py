@@ -493,8 +493,12 @@ def write_review_html(output_root: Path, rows: list[dict[str, Any]], run_id: str
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Detect and crop geometric visual regions from render-first V2 source PDFs.")
-    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all")
-    parser.add_argument("--pilot", action="store_true", help="Process the three established visual pilot pages only.")
+    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all",
+                        help="Legacy alias for the original Chemistry/English selection.")
+    parser.add_argument("--document-id", action="append", default=None,
+                        help="Registered stable document ID from htdoc.documents; repeat for multiple IDs.")
+    parser.add_argument("--pilot", action="store_true",
+                        help="Process legacy pilot pages only; unavailable for arbitrary registered IDs.")
     parser.add_argument("--dpi", type=int, default=DEFAULT_DPI)
     parser.add_argument("--gap-points", type=float, default=12.0)
     parser.add_argument("--label-padding-points", type=float, default=20.0)
@@ -515,7 +519,15 @@ def main() -> int:
     if args.min_area_points2 <= 0 or args.min_dimension_points <= 0:
         raise ValueError("Minimum region size thresholds must be positive.")
 
-    if args.document == "all":
+    if args.document_id:
+        if args.document != "all":
+            raise ValueError("Use either --document-id or the legacy --document selector, not both.")
+        document_ids = list(dict.fromkeys(value.strip() for value in args.document_id))
+        if any(not value for value in document_ids):
+            raise ValueError("--document-id values must be non-empty.")
+        if args.pilot and any(value not in PILOT_PAGES for value in document_ids):
+            raise ValueError("--pilot is only defined for the legacy Chemistry/English IDs; omit it for a registered document.")
+    elif args.document == "all":
         document_ids = [CHEMISTRY_ID, ENGLISH_ID]
     else:
         document_ids = [DOCUMENTS[args.document]]
