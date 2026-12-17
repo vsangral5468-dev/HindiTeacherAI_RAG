@@ -131,7 +131,7 @@ def build() -> dict[str, Any]:
     dual_routed_regions = 0
     ocr_only_regions = 0
     full_page_fallbacks = 0
-    docs = sorted(config.RENDER_FIRST_DIR.glob("DOC_*"))
+    docs = sorted(path for path in config.RENDER_FIRST_DIR.iterdir() if path.is_dir()) if config.RENDER_FIRST_DIR.is_dir() else []
     for doc_dir in docs:
         manifest_path = doc_dir / "visual_region_analysis_v1" / "analysis_manifest.json"
         if not manifest_path.exists():
