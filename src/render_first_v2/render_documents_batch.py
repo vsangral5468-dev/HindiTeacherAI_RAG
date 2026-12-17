@@ -38,7 +38,13 @@ def parse_args() -> argparse.Namespace:
         "--document",
         choices=("all", "chemistry", "english"),
         default="all",
-        help="Select both documents or one document only.",
+        help="Legacy alias for the original Chemistry/English selection.",
+    )
+    parser.add_argument(
+        "--document-id",
+        action="append",
+        default=None,
+        help="Registered stable document ID from htdoc.documents; repeat to process multiple IDs.",
     )
     parser.add_argument(
         "--start-page", type=int, default=1,
@@ -59,7 +65,14 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def build_document_ids(selection: str) -> list[str]:
+def build_document_ids(selection: str, explicit_ids: list[str] | None = None) -> list[str]:
+    if explicit_ids:
+        ids = list(dict.fromkeys(str(value).strip() for value in explicit_ids))
+        if any(not value for value in ids):
+            raise ValueError("--document-id values must be non-empty.")
+        if selection != "all":
+            raise ValueError("Use either --document-id or the legacy --document selector, not both.")
+        return ids
     if selection == "all":
         return [CHEMISTRY_ID, ENGLISH_ID]
     return [DOCUMENTS[selection]]
@@ -74,7 +87,7 @@ def main() -> int:
     if args.end_page is not None and args.end_page < args.start_page:
         raise ValueError("--end-page must be greater than or equal to --start-page.")
 
-    document_ids = build_document_ids(args.document)
+    document_ids = build_document_ids(args.document, args.document_id)
     documents = load_registered_documents(document_ids)
     pymupdf = load_pymupdf()
 
