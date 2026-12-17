@@ -1,91 +1,87 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / "data" / "database" / "document_registry.sqlite3"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 
 def main() -> int:
-    report = {
-        "phase": "registry inspection",
+    report: dict[str, Any] = {
+        "phase": "PostgreSQL document registry inspection",
         "mode": "READ_ONLY",
-        "database_path": str(DB),
         "database_accessed": False,
         "database_modified": False,
-        "tables": [],
-        "knowledge_base_candidates": [],
-        "documents_table": None,
+        "database": None,
+        "documents_table": "htdoc.documents",
+        "document_count": 0,
+        "documents": [],
     }
 
-    if not DB.is_file():
-        report["error"] = f"Registry database not found: {DB}"
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 2
-
-    uri = DB.resolve().as_uri() + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
+    conn = None
     try:
+        # Use the exact connection factory used by Render-First V2.
+        from src.rag_v2.postgres_store import connect
+
+        conn = connect()
+        # Enforce read-only mode for this transaction before issuing any query.
+        conn.execute("SET TRANSACTION READ ONLY")
         report["database_accessed"] = True
-        integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
-        report["integrity_check"] = integrity
 
-        table_rows = conn.execute("""
-            SELECT name, type
-            FROM sqlite_master
-            WHERE type IN ('table', 'view')
-              AND name NOT LIKE 'sqlite_%'
-            ORDER BY type, name
-        """).fetchall()
+        db_row = conn.execute(
+            "SELECT current_database(), current_user, "
+            "inet_server_addr()::text, inet_server_port()"
+        ).fetchone()
+        report["database"] = {
+            "name": db_row[0],
+            "user": db_row[1],
+            "server_address": db_row[2],
+            "server_port": db_row[3],
+        }
 
-        for item in table_rows:
-            name = item["name"]
-            cols = conn.execute(f'PRAGMA table_info("{name}")').fetchall()
-            count = None
-            if item["type"] == "table":
-                count = conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+        rows = conn.execute(
+            """
+            SELECT stable_key, title, source_filename, page_count, publication_status
+            FROM htdoc.documents
+            ORDER BY stable_key
+            """
+        ).fetchall()
 
-            entry = {
-                "name": name,
-                "type": item["type"],
-                "row_count": count,
-                "columns": [
-                    {"name": c["name"], "type": c["type"], "not_null": bool(c["notnull"]),
-                     "primary_key_position": c["pk"]}
-                    for c in cols
-                ],
+        report["document_count"] = len(rows)
+        report["documents"] = [
+            {
+                "stable_key": row[0],
+                "title": row[1],
+                "source_filename": row[2],
+                "page_count": row[3],
+                "publication_status": row[4],
             }
-            report["tables"].append(entry)
+            for row in rows
+        ]
+        report["status"] = "SUCCESS"
+        return_code = 0
 
-            lower = name.lower()
-            if "document" in lower and item["type"] == "table":
-                report["documents_table"] = entry
+    except Exception as exc:
+        report["status"] = "ERROR"
+        report["error_type"] = type(exc).__name__
+        report["error"] = str(exc)
+        return_code = 2
 
-            if any(token in lower for token in ("knowledge", "collection", "corpus", "library")):
-                # Return only a small, schema-oriented sample for identifying the correct KB.
-                try:
-                    sample = conn.execute(f'SELECT * FROM "{name}" LIMIT 5').fetchall()
-                    safe_rows = []
-                    for row in sample:
-                        safe_rows.append({
-                            k: row[k] for k in row.keys()
-                            if k.lower() in {"id", "name", "title", "slug", "description", "status"}
-                        })
-                    report["knowledge_base_candidates"].append({
-                        "table": name, "sample_rows": safe_rows
-                    })
-                except sqlite3.Error as exc:
-                    report["knowledge_base_candidates"].append({
-                        "table": name, "sample_error": str(exc)
-                    })
     finally:
-        conn.close()
+        if conn is not None:
+            try:
+                conn.rollback()
+            finally:
+                conn.close()
+        report["database_modified"] = False
+        print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
 
-    report["database_modified"] = False
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report.get("integrity_check") == "ok" else 2
+    return return_code
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
