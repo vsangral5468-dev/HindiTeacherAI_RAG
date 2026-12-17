@@ -48,6 +48,38 @@ def main() -> None:
     if any(not (r.get("embedding_text") or "").strip() for r in rows):
         raise RuntimeError("Index corpus contains an empty embedding_text value.")
 
+    # This collection is shared with PostgreSQL lexical retrieval. Every point
+    # must carry the same canonical chunk key as htrag.rag_chunks.
+    for index, row in enumerate(rows):
+        metadata = row.get("metadata")
+        stable_key = row.get("stable_chunk_key") or (
+            metadata.get("stable_chunk_key") if isinstance(metadata, dict) else None
+        )
+        if not isinstance(stable_key, str) or not stable_key.strip():
+            raise RuntimeError(
+                "Refusing to index file-corpus rows without stable_chunk_key into "
+                "the hybrid collection. Use scripts.phase2e_step23_build_pg_chunks "
+                "and scripts.phase2e_step24_index_pg_chunks; the file-based "
+                "build_index_corpus pipeline does not create PostgreSQL chunk identities."
+            )
+        if not isinstance(metadata, dict) or any(
+            metadata.get(field) is None for field in ("document_id", "page_number", "chunk_index")
+        ):
+            raise RuntimeError(
+                f"Index corpus row {index} lacks document/page/chunk provenance."
+            )
+        if row.get("content") != row.get("embedding_text"):
+            raise RuntimeError(
+                "Hybrid collection requires embedding_text to equal the persisted "
+                "PostgreSQL chunk content. Use the Step 23/24 pipeline."
+            )
+    stable_keys = [
+        row.get("stable_chunk_key") or row["metadata"]["stable_chunk_key"]
+        for row in rows
+    ]
+    if len(stable_keys) != len(set(stable_keys)):
+        raise RuntimeError("Index corpus contains duplicate stable_chunk_key values.")
+
     config.QDRANT_DIR.parent.mkdir(parents=True, exist_ok=True)
     client = QdrantClient(path=str(config.QDRANT_DIR))
     try:
@@ -74,13 +106,21 @@ def main() -> None:
             vectors = embed_batch([r["embedding_text"] for r in batch])
             points = []
             for row, vector in zip(batch, vectors):
-                point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "hindi-teacher-rag-v2:" + row["record_id"]))
+                metadata = row.get("metadata") or {}
+                stable_key = row.get("stable_chunk_key") or metadata["stable_chunk_key"]
+                point_id = str(uuid.uuid5(
+                    uuid.NAMESPACE_URL, "hindi-teacher-rag-v2-chunk:" + stable_key
+                ))
                 payload = {
-                    "record_id": row["record_id"],
+                    "stable_chunk_key": stable_key,
+                    "record_id": row.get("record_id"),
                     "evidence_type": row["evidence_type"],
                     "content": row["content"],
-                    "corpus_version": "rag-v2.0",
-                    **(row.get("metadata") or {}),
+                    "document_id": metadata["document_id"],
+                    "page_number": metadata["page_number"],
+                    "chunk_index": metadata["chunk_index"],
+                    "corpus_version": metadata.get("corpus_version", "rag-v2.1-hybrid-pilot"),
+                    **metadata,
                 }
                 points.append(models.PointStruct(id=point_id, vector=vector, payload=payload))
             client.upsert(collection_name=config.COLLECTION, points=points, wait=True)
