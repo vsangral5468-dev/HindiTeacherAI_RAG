@@ -26,7 +26,9 @@ def build() -> dict:
             key = (decision.get("document_id"), int(decision.get("pdf_page_number", -1)), decision.get("region_id"))
             review_decisions[key] = decision
     ocr_root = config.RENDER_FIRST_DIR
-    for path in sorted(ocr_root.glob("DOC_*/visual_region_ocr_v1/pages/page_*/*.ocr.json")):
+    for path in sorted(ocr_root.rglob("*.ocr.json")):
+        if "visual_region_ocr_v1" not in path.parts or "pages" not in path.parts:
+            continue
         record = load_json(path)
         if record.get("status") != "completed" or not (record.get("recognized_text") or "").strip():
             continue
