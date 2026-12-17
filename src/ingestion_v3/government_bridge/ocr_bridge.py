@@ -31,6 +31,29 @@ def _default_engine(model: Path):
     from indic_ocr import IndicOCR
     return IndicOCR.from_pretrained(path=model, device="cpu")
 
+def _image_coverage(page) -> float:
+    """Approximate the fraction of a PDF page covered by embedded raster images."""
+    try:
+        rect = page.rect
+        page_area = float(rect.width) * float(rect.height)
+        if page_area <= 0:
+            return 0.0
+        infos = page.get_image_info(xrefs=True)
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+    area = 0.0
+    for info in infos or []:
+        bbox = info.get("bbox") if isinstance(info, dict) else None
+        if bbox is None:
+            continue
+        try:
+            x0, y0, x1, y1 = [float(v) for v in bbox]
+            area += max(0.0, x1 - x0) * max(0.0, y1 - y0)
+        except (TypeError, ValueError):
+            continue
+    return min(1.0, area / page_area)
+
+
 def _close(engine):
     """Release Bodhan resources through its supported public lifecycle API."""
     close = getattr(engine, "close", None)
@@ -78,10 +101,19 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                             "native_text_character_count": len(native),
                         },
                     ))
+
+                image_coverage = _image_coverage(page)
+                # A page may contain selectable headings plus a scanned image.
+                # Preserve native text and OCR the page when raster coverage
+                # is significant, rather than skipping OCR on any native text.
+                should_ocr = not native or image_coverage >= 0.12
+                if not should_ocr:
                     page_reports.append({
                         "page_number": pn,
                         "status": "NATIVE_TEXT_PRESENT_OCR_SKIPPED",
                         "native_text_chars": len(native),
+                        "image_coverage": round(image_coverage, 4),
+                        "ocr_reason": "native_text_page_without_significant_raster_image",
                         "evidence_units": 1,
                     })
                     continue
@@ -129,9 +161,18 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                                 "block_label": label, "confidence": conf}))
                         count += 1
                         chars += len(text.strip())
+                    if native and count:
+                        page_status = "NATIVE_TEXT_AND_IMAGE_OCR_COMPLETED"
+                    elif native:
+                        page_status = "NATIVE_TEXT_AND_IMAGE_OCR_NO_TEXT_REVIEW_REQUIRED"
+                    else:
+                        page_status = "OCR_COMPLETED" if count else "OCR_NO_TEXT_REVIEW_REQUIRED"
                     page_reports.append({"page_number": pn,
-                        "status": "OCR_COMPLETED" if count else "OCR_NO_TEXT_REVIEW_REQUIRED",
-                        "native_text_chars": 0, "ocr_blocks": len(blocks),
+                        "status": page_status,
+                        "native_text_chars": len(native),
+                        "image_coverage": round(image_coverage, 4),
+                        "ocr_reason": "no_native_text" if not native else "significant_raster_image",
+                        "ocr_blocks": len(blocks),
                         "evidence_units": count, "ocr_text_chars": chars})
                 finally:
                     image_path.unlink(missing_ok=True)
@@ -150,7 +191,7 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
             source_filename=source.name, source_sha256=before,
             mime_type="application/pdf", format="pdf", units=tuple(units),
             metadata={"page_count": len(page_reports),
-                "extraction_policy": "extract native text from every text-bearing page; run OCR only on pages without native text",
+                "extraction_policy": "extract native text from every text-bearing page; additionally OCR pages with no native text or significant embedded raster-image coverage (>=12% of page area)",
                 "ocr_engine": "Bodhan IndicOCR", "ocr_device": "cpu", "ocr_dpi": dpi})
         manifest = build_manifest_from_parsed(parsed_doc, title=title,
             document_type=document_type, language_code=language_code, metadata=metadata)
