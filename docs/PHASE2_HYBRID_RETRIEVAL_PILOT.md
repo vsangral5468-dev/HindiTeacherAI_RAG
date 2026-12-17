@@ -45,3 +45,18 @@ Test questions should include exact Hindi terms, paraphrases, chart-value questi
 - The RRF implementation intentionally ignores legacy Qdrant points without `stable_chunk_key`; this prevents unsafe merging by unrelated IDs. Step 24 creates canonical points for persisted PostgreSQL chunks in the existing collection.
 - Qdrant upsert and PostgreSQL status update cannot be one distributed transaction. If a process stops after Qdrant upsert, rerunning Step 24 is safe because point IDs are deterministic.
 - This pilot indexes evidence already present in PostgreSQL. It does not add CSV/XLSX/DOCX ingestion adapters. Those are the next format tests after the PDF pilot.
+
+
+## Canonical chunk identity and safe indexing
+
+The PostgreSQL-backed path is the authoritative path for the shared hybrid collection:
+
+- Step 23 creates one deterministic `stable_chunk_key` per evidence chunk.
+- `chunk_index` is a document-wide sequence within the corpus version. It must not restart for each evidence record because the database also enforces `UNIQUE(document_id, chunk_index, corpus_version)`.
+- Step 24 copies `stable_chunk_key`, document/page/evidence identifiers, `chunk_index`, page number, evidence type, language, corpus version and display metadata into each Qdrant payload.
+- The Qdrant point UUID is deterministic from the same stable key.
+- Hybrid RRF joins results only by the exact canonical `stable_chunk_key`. It does not merge by matching text, page or a guessed fallback identity.
+
+The file-based `build_index_corpus` output is useful as an intermediate corpus/report, but it does not create PostgreSQL chunk identities. The legacy `index_qdrant` command now rejects rows without canonical identities and provenance rather than inserting unjoinable points into the hybrid collection. Do not use the old file-based index launcher as a substitute for Steps 23 and 24.
+
+Visual search remains semantic retrieval over Qwen-generated visual descriptions and targeted visual-region OCR text. Both must first be persisted as distinct PostgreSQL evidence types, then chunked by Step 23 and embedded by Step 24. This is not image-to-image pixel similarity search.
