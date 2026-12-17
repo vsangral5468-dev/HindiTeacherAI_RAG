@@ -10,31 +10,61 @@ from .lexical_retrieve import run_lexical
 from .retrieve import embed_query
 
 
+def _fusion_key(row: dict[str, Any]) -> str | None:
+    """Return a shared identity for lexical and dense copies of the same chunk.
+
+    Prefer the canonical PostgreSQL stable_chunk_key. Older Qdrant payloads do
+    not contain it, so fall back to a deterministic identity based on source,
+    page, evidence type and exact content hash. This never merges records whose
+    source/page/type/content cannot be established.
+    """
+    canonical = row.get("stable_chunk_key")
+    if isinstance(canonical, str) and canonical.strip():
+        return "stable:" + canonical.strip()
+
+    document_id = row.get("document_id")
+    page = row.get("page_number")
+    if page is None:
+        page = row.get("pdf_page_number")
+    evidence_type = row.get("evidence_type")
+    content = row.get("content")
+    if not document_id or page is None or not evidence_type or not isinstance(content, str) or not content.strip():
+        return None
+
+    import hashlib
+    digest = hashlib.sha256(content.strip().encode("utf-8")).hexdigest()
+    return f"content:{document_id}:{int(page)}:{evidence_type}:{digest}"
+
+
 def reciprocal_rank_fusion(
     lexical: list[dict[str, Any]],
     dense: list[dict[str, Any]],
     limit: int,
     k: int = 60,
 ) -> list[dict[str, Any]]:
-    """Fuse lexical and dense rankings by canonical stable_chunk_key."""
+    """Fuse lexical and dense rankings using stable or verified content identity."""
     if not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50.")
     fused: dict[str, dict[str, Any]] = {}
     for channel, rows in (("lexical", lexical), ("dense", dense)):
         for rank, row in enumerate(rows, 1):
-            key = row.get("stable_chunk_key")
-            if not isinstance(key, str) or not key:
-                # Dense points created before the PostgreSQL bridge are not
-                # silently merged by unrelated record IDs.
+            key = _fusion_key(row)
+            if key is None:
                 continue
-            item = fused.setdefault(key, {"stable_chunk_key": key, "rrf_score": 0.0,
-                                          "retrieval_channels": [], "lexical": None, "dense": None})
+            item = fused.setdefault(key, {
+                "stable_chunk_key": row.get("stable_chunk_key"),
+                "fusion_key": key,
+                "rrf_score": 0.0,
+                "retrieval_channels": [],
+                "lexical": None,
+                "dense": None,
+            })
             item["rrf_score"] += 1.0 / (k + rank)
-            item["retrieval_channels"].append(channel)
+            if channel not in item["retrieval_channels"]:
+                item["retrieval_channels"].append(channel)
             item[channel] = row
-    ranked = sorted(fused.values(), key=lambda x: (-x["rrf_score"], x["stable_chunk_key"]))
+    ranked = sorted(fused.values(), key=lambda x: (-x["rrf_score"], x["fusion_key"]))
     return ranked[:limit]
-
 
 def run(
     question: str,
