@@ -29,7 +29,7 @@ def _unit_id(source_hash: str, page: int, order: int, text: str,
 def _normalize_for_dedup(text: str) -> str:
     """Normalize only for comparison; never rewrite stored evidence text."""
     value = unicodedata.normalize("NFKC", text).casefold()
-    return " ".join(re.findall(r"\\w+", value, flags=re.UNICODE))
+    return " ".join(re.findall(r"\w+", value, flags=re.UNICODE))
 
 
 def _detect_language(text: str) -> str:
