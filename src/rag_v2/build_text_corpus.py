@@ -76,7 +76,8 @@ def _make_group(parts: list[dict[str, Any]]) -> dict[str, Any]:
 
 def build() -> dict[str, Any]:
     config.ensure_dirs()
-    paths = sorted(config.CANONICAL_DIR.glob("DOC_*/page_*.json"))
+    # Stable SHA-256 document IDs use sanitized folder names, not DOC_* aliases.
+    paths = sorted(config.CANONICAL_DIR.glob("*/page_*.json"))
     if not paths:
         raise FileNotFoundError(f"No canonical page JSON files found in {config.CANONICAL_DIR}")
 
