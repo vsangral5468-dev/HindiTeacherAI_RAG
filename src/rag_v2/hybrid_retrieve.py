@@ -117,7 +117,7 @@ def run(
     print(f"HYBRID retrieval: lexical={len(lexical)} dense={len(dense)} fused={len(fused)}")
     for i, item in enumerate(fused, 1):
         source = item.get("lexical") or item.get("dense") or {}
-        print(f"\\n[{i}] RRF={item['rrf_score']:.6f} channels={','.join(item['retrieval_channels'])}")
+        print(f"\n[{i}] RRF={item['rrf_score']:.6f} channels={','.join(item['retrieval_channels'])}")
         print("Document:", source.get("document_title") or source.get("document_filename"))
         print("Page:", source.get("page_number"))
         print("Type:", source.get("evidence_type"))
