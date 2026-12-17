@@ -1,5 +1,5 @@
 from __future__ import annotations
-import gc, hashlib, json, os, sys, tempfile, time
+import gc, hashlib, json, os, re, sys, tempfile, time, unicodedata
 from pathlib import Path
 from typing import Any, Callable
 from src.ingestion_v3.contracts import EvidenceUnit, ParsedDocument, SourceLocator
@@ -25,6 +25,44 @@ def _unit_id(source_hash: str, page: int, order: int, text: str,
     return prefix + ":" + hashlib.sha256(
         f"{source_hash}|{page}|{order}|{th}".encode()
     ).hexdigest()
+
+def _normalize_for_dedup(text: str) -> str:
+    """Normalize only for comparison; never rewrite stored evidence text."""
+    value = unicodedata.normalize("NFKC", text).casefold()
+    return " ".join(re.findall(r"\\w+", value, flags=re.UNICODE))
+
+
+def _detect_language(text: str) -> str:
+    """Conservative script hint; mixed/insufficient evidence remains und."""
+    devanagari = latin = 0
+    for char in text:
+        code = ord(char)
+        if 0x0900 <= code <= 0x097F:
+            devanagari += 1
+        elif ("a" <= char.lower() <= "z"):
+            latin += 1
+    total = devanagari + latin
+    if total < 8:
+        return "und"
+    if devanagari / total >= 0.70:
+        return "hi"
+    if latin / total >= 0.70:
+        return "en"
+    return "und"
+
+
+def _is_duplicate_ocr(normalized: str, native_normalized: str,
+                      seen_ocr: set[str]) -> bool:
+    if not normalized:
+        return True
+    if normalized in seen_ocr:
+        return True
+    # Containment is used only for substantial OCR blocks to avoid suppressing
+    # short labels, numbers, or common headings that may be meaningful alone.
+    if len(normalized) >= 24 and native_normalized and normalized in native_normalized:
+        return True
+    return False
+
 
 def _default_engine(model: Path):
     sys.path.insert(0, str(model))
@@ -98,7 +136,7 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                             page_label=str(pn),
                         ),
                         extraction_method=NATIVE_EXTRACTION_METHOD,
-                        language_code=language_code or "und",
+                        language_code=_detect_language(native) if native else (language_code or "und"),
                         attributes={
                             "extractor": "PyMuPDF",
                             "native_text_character_count": len(native),
@@ -132,10 +170,20 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                     if not isinstance(blocks, list):
                         raise OCRBridgeError(f"Page {pn}: malformed OCR blocks")
                     count, chars = 0, 0
+                    duplicate_skipped = 0
+                    native_normalized = _normalize_for_dedup(native)
+                    seen_ocr: set[str] = set()
+                    low_confidence_count = 0
                     for pos, block in enumerate(blocks):
                         if not isinstance(block, dict): raise OCRBridgeError(f"Page {pn}: invalid block")
                         text = block.get("text")
                         if not isinstance(text, str) or not text.strip(): continue
+                        clean_text = text.strip()
+                        normalized_text = _normalize_for_dedup(clean_text)
+                        if _is_duplicate_ocr(normalized_text, native_normalized, seen_ocr):
+                            duplicate_skipped += 1
+                            continue
+                        seen_ocr.add(normalized_text)
                         order = block.get("order", pos)
                         if isinstance(order, bool) or not isinstance(order, int):
                             raise OCRBridgeError(f"Page {pn}: invalid block order")
@@ -149,21 +197,27 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                         try: conf = float(conf) if conf is not None else None
                         except (TypeError, ValueError): conf = None
                         label = str(block.get("label") or "Text")
+                        confidence_review_required = conf is not None and conf < 0.60
+                        if confidence_review_required:
+                            low_confidence_count += 1
                         units.append(EvidenceUnit(
-                            unit_id=_unit_id(before, pn, order, text.strip()),
-                            text=text.strip(),
+                            unit_id=_unit_id(before, pn, order, clean_text),
+                            text=clean_text,
                             locator=SourceLocator(kind="pdf_ocr_block", page_number=pn,
                                 page_label=str(pn), extra={"bbox": bbox,
                                 "bbox_coordinate_system": "rendered_page_pixels",
                                 "image_width": pix.width, "image_height": pix.height,
                                 "block_order": order, "block_label": label}),
                             extraction_method=EXTRACTION_METHOD,
-                            language_code=language_code or "und",
+                            language_code=_detect_language(clean_text),
                             attributes={"ocr_engine": "Bodhan IndicOCR", "device": "cpu",
                                 "model_path": str(model), "dpi": dpi, "block_order": order,
-                                "block_label": label, "confidence": conf}))
+                                "block_label": label, "confidence": conf,
+                                "confidence_review_required": confidence_review_required,
+                                "confidence_review_threshold": 0.60,
+                                "confidence_review_reason": "below_threshold" if confidence_review_required else None}))
                         count += 1
-                        chars += len(text.strip())
+                        chars += len(clean_text)
                     if native and count:
                         page_status = "NATIVE_TEXT_AND_IMAGE_OCR_COMPLETED"
                     elif native:
@@ -176,6 +230,10 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                         "image_coverage": round(image_coverage, 4),
                         "ocr_reason": "no_native_text" if not native else "significant_raster_image",
                         "ocr_blocks": len(blocks),
+                        "ocr_blocks_seen": len(blocks),
+                        "ocr_blocks_retained": count,
+                        "ocr_blocks_skipped_duplicate": duplicate_skipped,
+                        "ocr_low_confidence_blocks": low_confidence_count,
                         "evidence_units": count, "ocr_text_chars": chars})
                 finally:
                     image_path.unlink(missing_ok=True)
@@ -201,7 +259,9 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
             mime_type="application/pdf", format="pdf", units=tuple(units),
             metadata={"page_count": len(page_reports),
                 "extraction_policy": "extract native text from every text-bearing page; additionally OCR pages with no native text or significant embedded raster-image coverage (>=12% of page area)",
-                "ocr_engine": "Bodhan IndicOCR", "ocr_device": "cpu", "ocr_dpi": dpi})
+                "ocr_engine": "Bodhan IndicOCR", "ocr_device": "cpu", "ocr_dpi": dpi,
+                "ocr_confidence_review_threshold": 0.60,
+                "language_detection": "conservative Unicode script ratio; mixed or short text is und"})
         manifest = build_manifest_from_parsed(parsed_doc, title=title,
             document_type=document_type, language_code=language_code, metadata=metadata)
         records = manifest_to_postgres_records(manifest)
