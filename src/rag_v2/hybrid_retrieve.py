@@ -19,9 +19,6 @@ def _fusion_key(row: dict[str, Any]) -> str | None:
     source/page/type/content cannot be established.
     """
     canonical = row.get("stable_chunk_key")
-    if isinstance(canonical, str) and canonical.strip():
-        return "stable:" + canonical.strip()
-
     document_id = row.get("document_id")
     page = row.get("page_number")
     if page is None:
@@ -33,6 +30,11 @@ def _fusion_key(row: dict[str, Any]) -> str | None:
 
     import hashlib
     digest = hashlib.sha256(content.strip().encode("utf-8")).hexdigest()
+    chunk_index = row.get("chunk_index")
+    if chunk_index is not None:
+        return f"content:{document_id}:{int(page)}:{evidence_type}:{chunk_index}:{digest}"
+    if isinstance(canonical, str) and canonical.strip():
+        return "stable:" + canonical.strip()
     return f"content:{document_id}:{int(page)}:{evidence_type}:{digest}"
 
 
