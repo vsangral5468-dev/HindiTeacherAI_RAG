@@ -19,6 +19,7 @@ from common import (
     relative_to_project,
     sha256_bytes,
     sha256_file,
+    safe_document_folder_name,
     utc_now,
 )
 
@@ -405,7 +406,7 @@ def make_candidates(
 
 
 def load_page_inputs(document: dict[str, Any], page_number: int) -> tuple[dict, Path, Path]:
-    doc_root = OUTPUT_ROOT / document["id"]
+    doc_root = OUTPUT_ROOT / safe_document_folder_name(document["id"])
     manifest_path = doc_root / "manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Render manifest missing: {manifest_path}")
@@ -603,7 +604,7 @@ def main() -> int:
         for document_id in document_ids:
             document = documents[document_id]
             pdf = handles[document_id]
-            doc_regions_root = OUTPUT_ROOT / document_id / "visual_regions_v1"
+            doc_regions_root = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_regions_v1"
             doc_regions_root.mkdir(parents=True, exist_ok=True)
             manifest_path = doc_regions_root / "manifest.json"
             manifest = {
