@@ -376,8 +376,12 @@ def make_analysis_record(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Enrich existing visual region crops with native PDF text, geometry and conservative type hints.")
-    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all")
-    parser.add_argument("--pilot", action="store_true", help="Analyze Chemistry 12/4 and English 21 only.")
+    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all",
+                        help="Legacy alias for the original Chemistry/English selection.")
+    parser.add_argument("--document-id", action="append", default=None,
+                        help="Registered stable document ID from htdoc.documents; repeat for multiple IDs.")
+    parser.add_argument("--pilot", action="store_true",
+                        help="Analyze legacy pilot pages only; unavailable for arbitrary registered IDs.")
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--force", action="store_true", help="Rebuild analysis JSON only; region crops remain untouched.")
     return parser.parse_args()
@@ -399,7 +403,16 @@ def _load_existing_analysis(path: Path, source_hash: str, crop_hash: str) -> dic
 
 def main() -> int:
     args = parse_args()
-    document_ids = DOCUMENTS[args.document]
+    if args.document_id:
+        if args.document != "all":
+            raise ValueError("Use either --document-id or the legacy --document selector, not both.")
+        document_ids = list(dict.fromkeys(value.strip() for value in args.document_id))
+        if any(not value for value in document_ids):
+            raise ValueError("--document-id values must be non-empty.")
+        if args.pilot and any(value not in PILOT_PAGES for value in document_ids):
+            raise ValueError("--pilot is only defined for the legacy Chemistry/English IDs; omit it for a registered document.")
+    else:
+        document_ids = DOCUMENTS[args.document]
     documents = load_registered_documents(document_ids)
     pymupdf = load_pymupdf()
     selected_pages: dict[str, list[int]] = {}
