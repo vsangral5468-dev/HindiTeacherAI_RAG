@@ -16,7 +16,7 @@ def split_text(text: str, max_chars: int) -> list[str]:
         return []
     if max_chars < 200:
         raise ValueError("max_chars must be at least 200.")
-    parts = [x.strip() for x in re.split(r"(?<=[.!?।॥])\\s+|\\n+", text) if x.strip()]
+    parts = [x.strip() for x in re.split(r"(?<=[.!?।॥])\s+|\n+", text) if x.strip()]
     chunks: list[str] = []
     current = ""
     for part in parts or [text]:
