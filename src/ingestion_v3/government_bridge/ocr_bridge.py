@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib, json, os, sys, tempfile, time
+import gc, hashlib, json, os, sys, tempfile, time
 from pathlib import Path
 from typing import Any, Callable
 from src.ingestion_v3.contracts import EvidenceUnit, ParsedDocument, SourceLocator
@@ -55,13 +55,16 @@ def _image_coverage(page) -> float:
 
 
 def _close(engine):
-    """Release Bodhan resources through its supported public lifecycle API."""
+    """Use Bodhan's close() when available; otherwise release via Python GC.
+
+    Some supported IndicOCR builds do not expose a public close() method.
+    Absence of that optional method must not invalidate OCR results.
+    """
     close = getattr(engine, "close", None)
-    if not callable(close):
-        raise OCRBridgeError(
-            "Bodhan IndicOCR instance does not expose the required public close() method."
-        )
-    close()
+    if callable(close):
+        close()
+        return True
+    return False
 
 def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                       document_type="unknown", title=None, metadata=None,
@@ -178,7 +181,13 @@ def build_ocr_dry_run(source_path, model_path, *, dpi=150, language_code="und",
                     image_path.unlink(missing_ok=True)
     finally:
         if engine is not None:
-            _close(engine)
+            try:
+                _close(engine)
+            finally:
+                # Drop the final bridge reference and collect model wrappers
+                # when the installed IndicOCR build has no public close().
+                engine = None
+                gc.collect()
 
     after = _file_hash(source)
     if before != after or source.stat().st_size != size:
