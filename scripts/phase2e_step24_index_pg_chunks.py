@@ -41,8 +41,10 @@ def main() -> None:
     try:
         if not client.collection_exists(config.COLLECTION):
             raise RuntimeError(f"Qdrant collection {config.COLLECTION} does not exist; refusing to create a replacement.")
-        where = "WHERE c.indexing_status IN ('pending','failed')" + (" AND c.document_id = %s" if args.document_id else "")
-        params = (args.document_id,) if args.document_id else ()
+        where = "WHERE c.indexing_status IN ('pending','failed')" + (
+            " AND (c.document_id::text = %s OR d.stable_key = %s)" if args.document_id else ""
+        )
+        params = (args.document_id, args.document_id) if args.document_id else ()
         rows = conn.execute(f"""
             SELECT c.stable_chunk_key, c.document_id, c.evidence_id, c.page_id,
                    c.chunk_text, c.evidence_type, c.language_code, c.corpus_version,
