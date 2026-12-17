@@ -20,6 +20,7 @@ from common import (
     relative_to_project,
     sha256_bytes,
     sha256_file,
+    safe_document_folder_name,
     utc_now,
 )
 
@@ -256,7 +257,7 @@ def classify_region(
 
 
 def load_region_inputs(document: dict[str, Any], page_number: int) -> tuple[dict, list[dict], Path]:
-    doc_root = OUTPUT_ROOT / document["id"] / "visual_regions_v1"
+    doc_root = OUTPUT_ROOT / safe_document_folder_name(document["id"]) / "visual_regions_v1"
     manifest_path = doc_root / "manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Visual-region manifest missing: {manifest_path}")
@@ -495,7 +496,7 @@ def main() -> int:
 
         for document_id in document_ids:
             document = documents[document_id]
-            output_doc_root = OUTPUT_ROOT / document_id / "visual_region_analysis_v1"
+            output_doc_root = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_region_analysis_v1"
             output_doc_root.mkdir(parents=True, exist_ok=True)
             analysis_manifest_path = output_doc_root / "analysis_manifest.json"
             if analysis_manifest_path.is_file():
