@@ -26,7 +26,10 @@ def run_lexical(
     if evidence_type and evidence_type not in _ALLOWED_EVIDENCE_TYPES:
         raise ValueError(f"Unsupported evidence_type: {evidence_type}")
 
-    clauses = ["c.search_vector @@ websearch_to_tsquery('simple', %s)"]
+    clauses = [
+        "c.search_vector @@ websearch_to_tsquery('simple', %s)",
+        "c.indexing_status NOT IN ('stale', 'deleted')",
+    ]
     params: list[Any] = [query]
     if document_id:
         clauses.append("c.document_id = %s")
