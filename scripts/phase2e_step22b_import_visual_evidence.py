@@ -117,6 +117,8 @@ def _record_to_evidence(record: dict[str, Any], evidence_type: str,
         "ocr_recommendation": record.get("ocr_may_be_needed"),
         "page_context": record.get("page_context"),
         "native_text_association": record.get("native_text_association"),
+        "visual_scope": record.get("visual_scope"),
+        "geometry": record.get("geometry"),
         "source_artifact": str(source_path).replace("\\", "/"),
     }
     return {
@@ -174,6 +176,13 @@ def collect_visual_evidence(document_filter: str | None = None) -> list[dict[str
         if not str(record.get("recognized_text") or "").strip():
             continue
         if document_filter and record.get("document_id") != document_filter:
+            continue
+        key = (
+            str(record.get("document_id") or ""),
+            int(record.get("pdf_page_number", -1)),
+            str(record.get("region_id") or ""),
+        )
+        if review_decisions.get(key, {}).get("decision") == "exclude_from_semantic_index":
             continue
         records.append(_record_to_evidence(record, "visual_ocr_text", path))
 
