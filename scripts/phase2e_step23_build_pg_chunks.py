@@ -86,13 +86,14 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
         raise ValueError("max_chars must be at least 200.")
     conn = connect()
     try:
-        where = "WHERE e.document_id = %s" if document_id else ""
-        params = (document_id,) if document_id else ()
+        where = "WHERE (e.document_id::text = %s OR d.stable_key = %s)" if document_id else ""
+        params = (document_id, document_id) if document_id else ()
         rows = conn.execute(f"""
             SELECT e.evidence_id, e.document_id, e.page_id, e.evidence_type,
                    e.evidence_text, COALESCE(p.page_number, e.page_number),
                    e.verification_status
             FROM htdoc.evidence_records e
+            JOIN htdoc.documents d ON d.document_id = e.document_id
             LEFT JOIN htdoc.document_pages p ON p.page_id = e.page_id
             {where}
             ORDER BY e.document_id, COALESCE(p.page_number, e.page_number, 0), e.evidence_id
