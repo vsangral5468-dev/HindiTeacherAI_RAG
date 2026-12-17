@@ -7,6 +7,7 @@ PLAN=ROOT/"data"/"processed"/"phase2e_step21a1_postgres_persistence_plan.json"
 if not PLAN.exists():
     PLAN=ROOT/"phase2e_step21a1_postgres_persistence_plan.json"
 
+@unittest.skipUnless(PLAN.is_file(), "requires local generated Step21A.1 persistence plan")
 class TestStep21B(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -11,31 +11,16 @@ from .retrieve import embed_query
 
 
 def _fusion_key(row: dict[str, Any]) -> str | None:
-    """Return a shared identity for lexical and dense copies of the same chunk.
+    """Use only the canonical PostgreSQL key to identify the same chunk.
 
-    Prefer the canonical PostgreSQL stable_chunk_key. Older Qdrant payloads do
-    not contain it, so fall back to a deterministic identity based on source,
-    page, evidence type and exact content hash. This never merges records whose
-    source/page/type/content cannot be established.
+    Content/page fallbacks are deliberately forbidden: two distinct evidence
+    records can contain identical text on the same page. Step 23 creates the
+    canonical stable_chunk_key and Step 24 copies it unchanged into Qdrant.
     """
     canonical = row.get("stable_chunk_key")
-    document_id = row.get("document_id")
-    page = row.get("page_number")
-    if page is None:
-        page = row.get("pdf_page_number")
-    evidence_type = row.get("evidence_type")
-    content = row.get("content")
-    if not document_id or page is None or not evidence_type or not isinstance(content, str) or not content.strip():
-        return None
-
-    import hashlib
-    digest = hashlib.sha256(content.strip().encode("utf-8")).hexdigest()
-    chunk_index = row.get("chunk_index")
-    if chunk_index is not None:
-        return f"content:{document_id}:{int(page)}:{evidence_type}:{chunk_index}:{digest}"
     if isinstance(canonical, str) and canonical.strip():
         return "stable:" + canonical.strip()
-    return f"content:{document_id}:{int(page)}:{evidence_type}:{digest}"
+    return None
 
 
 def reciprocal_rank_fusion(
@@ -44,9 +29,11 @@ def reciprocal_rank_fusion(
     limit: int,
     k: int = 60,
 ) -> list[dict[str, Any]]:
-    """Fuse lexical and dense rankings using stable or verified content identity."""
+    """Fuse PostgreSQL and Qdrant rankings by canonical chunk identity."""
     if not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50.")
+    if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+        raise ValueError("k must be a positive integer.")
     fused: dict[str, dict[str, Any]] = {}
     for channel, rows in (("lexical", lexical), ("dense", dense)):
         for rank, row in enumerate(rows, 1):
@@ -54,7 +41,7 @@ def reciprocal_rank_fusion(
             if key is None:
                 continue
             item = fused.setdefault(key, {
-                "stable_chunk_key": row.get("stable_chunk_key"),
+                "stable_chunk_key": row["stable_chunk_key"].strip(),
                 "fusion_key": key,
                 "rrf_score": 0.0,
                 "retrieval_channels": [],
@@ -67,6 +54,7 @@ def reciprocal_rank_fusion(
             item[channel] = row
     ranked = sorted(fused.values(), key=lambda x: (-x["rrf_score"], x["fusion_key"]))
     return ranked[:limit]
+
 
 def run(
     question: str,
@@ -105,18 +93,22 @@ def run(
         for point in response.points:
             payload = point.payload or {}
             stable_key = payload.get("stable_chunk_key")
-            if not stable_key:
+            if not isinstance(stable_key, str) or not stable_key.strip():
                 continue
             dense.append({
                 "stable_chunk_key": stable_key,
                 "dense_score": float(point.score),
                 "content": payload.get("content"),
-                "record_id": payload.get("record_id"),
                 "document_id": payload.get("document_id"),
+                "document_title": payload.get("document_title"),
                 "document_filename": payload.get("document_filename"),
-                "pdf_page_number": payload.get("pdf_page_number"),
+                "page_number": payload.get("page_number"),
+                "page_id": payload.get("page_id"),
+                "evidence_id": payload.get("evidence_id"),
+                "chunk_index": payload.get("chunk_index"),
                 "evidence_type": payload.get("evidence_type"),
-                "region_id": payload.get("region_id"),
+                "language_code": payload.get("language_code"),
+                "corpus_version": payload.get("corpus_version"),
             })
     finally:
         client.close()
@@ -127,7 +119,7 @@ def run(
         source = item.get("lexical") or item.get("dense") or {}
         print(f"\n[{i}] RRF={item['rrf_score']:.6f} channels={','.join(item['retrieval_channels'])}")
         print("Document:", source.get("document_title") or source.get("document_filename"))
-        print("Page:", source.get("page_number") or source.get("pdf_page_number"))
+        print("Page:", source.get("page_number"))
         print("Type:", source.get("evidence_type"))
         print(source.get("content") or "[No chunk text]")
     return fused

@@ -131,10 +131,22 @@ def build() -> dict:
             },
         })
         visual_count += 1
+    record_ids = [row.get("record_id") for row in rows]
+    if any(not isinstance(value, str) or not value.strip() for value in record_ids):
+        raise RuntimeError("Index corpus contains a record without a valid record_id.")
+    if len(record_ids) != len(set(record_ids)):
+        raise RuntimeError(
+            "Index corpus contains duplicate record_id values. Resolve duplicate "
+            "source evidence before writing the corpus."
+        )
+
     count = write_jsonl(config.INDEX_CORPUS, rows)
     report = {
-        "schema_version": "rag-index-corpus-v1.0",
-        "text_records": len(text_rows), "complete_visual_records": visual_count,
+        "schema_version": "rag-index-corpus-v1.1",
+        "text_records": len(text_rows),
+        "visual_ocr_records": visual_ocr_count,
+        "visual_ocr_skipped_not_recommended": visual_ocr_skipped_not_recommended,
+        "complete_visual_records": visual_count,
         "partial_visual_records_excluded": partial_count,
         "visual_records_excluded_by_review": visual_excluded_by_review,
         "visual_exclusion_details": visual_exclusion_details,

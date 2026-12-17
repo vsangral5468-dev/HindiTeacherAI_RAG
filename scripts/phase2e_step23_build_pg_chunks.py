@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
-import uuid
 from typing import Any
 
 from src.rag_v2.postgres_store import connect, content_sha256, upsert_chunk
@@ -45,40 +44,61 @@ def split_text(text: str, max_chars: int) -> list[str]:
     return chunks
 
 
-def make_key(document_id: str, evidence_id: str, index: int, text: str) -> str:
-    raw = "|".join((document_id, evidence_id, str(index), content_sha256(text), CORPUS_VERSION))
+def make_key(document_id: str, evidence_id: str, part_index: int, text: str) -> str:
+    raw = "|".join((document_id, evidence_id, str(part_index), content_sha256(text), CORPUS_VERSION))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def build_plan(rows: list[tuple], max_chars: int) -> list[dict[str, Any]]:
+    """Create deterministic chunk rows with a document-wide unique chunk_index.
+
+    part_index is local to one evidence record and participates in stable identity.
+    chunk_index is unique within a document/corpus version to satisfy the database
+    UNIQUE(document_id, chunk_index, corpus_version) constraint.
+    """
+    if max_chars < 200:
+        raise ValueError("max_chars must be at least 200.")
+    plan: list[dict[str, Any]] = []
+    next_chunk_index: dict[str, int] = {}
+    for row in rows:
+        evidence_id, doc_id, page_id, kind, text, page_number, verification = row
+        document_id = str(doc_id)
+        parts = split_text(text or "", max_chars)
+        for part_index, chunk_text in enumerate(parts):
+            chunk_index = next_chunk_index.get(document_id, 0)
+            next_chunk_index[document_id] = chunk_index + 1
+            stable_key = make_key(document_id, str(evidence_id), part_index, chunk_text)
+            plan.append({
+                "stable_chunk_key": stable_key, "document_id": document_id,
+                "page_id": str(page_id) if page_id else None,
+                "evidence_id": str(evidence_id), "chunk_index": chunk_index,
+                "part_index": part_index, "evidence_type": kind, "language_code": "und",
+                "chunk_text": chunk_text, "chunk_sha256": content_sha256(chunk_text),
+                "qdrant_point_id": None, "corpus_version": CORPUS_VERSION,
+                "indexing_status": "pending", "source_page_number": page_number,
+                "verification_status": verification,
+            })
+    return plan
+
+
 def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any]:
+    if max_chars < 200:
+        raise ValueError("max_chars must be at least 200.")
     conn = connect()
     try:
-        where = "WHERE document_id = %s" if document_id else ""
-        params = (document_id,) if document_id else ()
+        where = "WHERE (e.document_id::text = %s OR d.stable_key = %s)" if document_id else ""
+        params = (document_id, document_id) if document_id else ()
         rows = conn.execute(f"""
             SELECT e.evidence_id, e.document_id, e.page_id, e.evidence_type,
-                   e.evidence_text, e.page_number, e.verification_status
+                   e.evidence_text, COALESCE(p.page_number, e.page_number),
+                   e.verification_status
             FROM htdoc.evidence_records e
+            JOIN htdoc.documents d ON d.document_id = e.document_id
+            LEFT JOIN htdoc.document_pages p ON p.page_id = e.page_id
             {where}
-            ORDER BY e.document_id, COALESCE(e.page_number, 0), e.evidence_id
+            ORDER BY e.document_id, COALESCE(p.page_number, e.page_number, 0), e.evidence_id
         """, params).fetchall()
-        plan = []
-        for row in rows:
-            evidence_id, doc_id, page_id, kind, text, page_number, verification = row
-            for index, chunk_text in enumerate(split_text(text, max_chars)):
-                stable_key = make_key(str(doc_id), str(evidence_id), index, chunk_text)
-                point_id = uuid.uuid5(uuid.NAMESPACE_URL, "hindi-teacher-rag-v2-chunk:" + stable_key)
-                plan.append({
-                    "stable_chunk_key": stable_key, "document_id": str(doc_id),
-                    "page_id": str(page_id) if page_id else None,
-                    "evidence_id": str(evidence_id), "chunk_index": index,
-                    "evidence_type": kind, "language_code": "und",
-                    "chunk_text": chunk_text, "chunk_sha256": content_sha256(chunk_text),
-                    "qdrant_point_id": str(point_id), "corpus_version": CORPUS_VERSION,
-                    "indexing_status": "pending",
-                    "source_page_number": page_number,
-                    "verification_status": verification,
-                })
+        plan = build_plan(rows, max_chars)
         if apply:
             with conn.transaction():
                 for record in plan:
@@ -91,6 +111,9 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
             "chunks_persisted": len(plan) if apply else 0,
             "corpus_version": CORPUS_VERSION,
             "qdrant_writes": False,
+            "chunk_indexes_unique_per_document": len({
+                (r["document_id"], r["chunk_index"]) for r in plan
+            }) == len(plan),
             "verification_statuses": sorted({r["verification_status"] for r in plan}),
         }
     finally:
