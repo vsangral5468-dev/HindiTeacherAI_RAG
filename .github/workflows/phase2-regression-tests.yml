@@ -4,10 +4,11 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - phase2/visual-routing-fix
+      - phase2/hybrid-retrieval-pilot
+      - fix/hybrid-retrieval-identity-contract
   pull_request:
     branches:
-      - phase2/architecture-audit
+      - phase2/hybrid-retrieval-pilot
 
 jobs:
   unit-tests:
@@ -19,6 +20,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install test runtime dependencies
+        run: python -m pip install --upgrade qdrant-client "psycopg[binary]"
       - name: Run standard-library regression tests
         env:
           PYTHONPATH: ${{ github.workspace }}
