@@ -36,7 +36,6 @@ def embed_batch(texts: list[str], timeout: int = 300) -> list[list[float]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Embed and index RAG V2 text+visual evidence.")
-    parser.add_argument("--recreate", action="store_true", help="Delete and recreate ONLY the RAG V2 collection.")
     parser.add_argument("--batch-size", type=int, default=config.EMBED_BATCH_SIZE)
     args = parser.parse_args()
     if args.batch_size < 1 or args.batch_size > 64:
@@ -84,10 +83,6 @@ def main() -> None:
     client = QdrantClient(path=str(config.QDRANT_DIR))
     try:
         exists = client.collection_exists(config.COLLECTION)
-        if exists and args.recreate:
-            print("Recreating isolated collection:", config.COLLECTION)
-            client.delete_collection(config.COLLECTION)
-            exists = False
         if not exists:
             client.create_collection(
                 collection_name=config.COLLECTION,
