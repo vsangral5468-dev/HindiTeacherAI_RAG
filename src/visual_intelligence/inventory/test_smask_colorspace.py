@@ -103,7 +103,7 @@ def main() -> None:
     report_path = OUT / "colorspace_reconstruction_report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print("\\nCOLOUR-SPACE TEST COMPLETE")
+    print("\nCOLOUR-SPACE TEST COMPLETE")
     print("Contact sheet:", sheet_path)
     print("Report:", report_path)
     print("Original PDF modified: NO")
