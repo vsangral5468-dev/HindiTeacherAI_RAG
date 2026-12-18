@@ -99,7 +99,7 @@ def test_phrase_query_generation_handles_devanagari_marks():
 
 
 def test_plan_json_extraction_tolerates_fences():
-    parsed = mod._extract_json_object('\\x60\\x60\\x60json\\n{"search_queries":["mass conservation"]}\\n\\x60\\x60\\x60')
+    parsed = mod._extract_json_object('\x60\x60\x60json\n{"search_queries":["mass conservation"]}\n\x60\x60\x60')
     assert parsed["search_queries"] == ["mass conservation"]
 
 def test_exact_content_deduplication_keeps_highest_ranked():
