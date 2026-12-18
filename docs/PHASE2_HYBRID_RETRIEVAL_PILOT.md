@@ -60,3 +60,12 @@ The PostgreSQL-backed path is the authoritative path for the shared hybrid colle
 The file-based `build_index_corpus` output is useful as an intermediate corpus/report, but it does not create PostgreSQL chunk identities. The legacy `index_qdrant` command now rejects rows without canonical identities and provenance rather than inserting unjoinable points into the hybrid collection. Do not use the old file-based index launcher as a substitute for Steps 23 and 24.
 
 Visual search remains semantic retrieval over Qwen-generated visual descriptions and targeted visual-region OCR text. Both must first be persisted as distinct PostgreSQL evidence types, then chunked by Step 23 and embedded by Step 24. This is not image-to-image pixel similarity search.
+
+
+## Incremental rebuild and stale-vector lifecycle
+
+- Step 23 retains the existing `chunk_index` for every unchanged `stable_chunk_key`. New chunks receive new per-document indexes; existing chunks are not renumbered when evidence is added or changed. This preserves the database uniqueness constraint during incremental rebuilds.
+- Re-upserting an unchanged, already-indexed chunk preserves its Qdrant point ID and indexed state, avoiding unnecessary re-embedding.
+- Step 23 marks chunks absent from the current evidence set (and chunks from older corpus versions) as `stale`.
+- Step 24 deletes stale deterministic Qdrant point IDs before marking those PostgreSQL rows `deleted`. If deletion succeeds but the database update fails, rerunning Step 24 safely retries the idempotent deletion.
+- Review Step 23 and Step 24 dry-run reports before using `--apply`. Run both apply steps in order so stale vectors are retired and current pending chunks are indexed.
