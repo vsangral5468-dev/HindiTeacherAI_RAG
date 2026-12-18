@@ -44,7 +44,7 @@ def main() -> None:
                 print(f"Skipping missing PDF page {page_no}")
                 continue
 
-            print(f"\\nProcessing page {page_no}...")
+            print(f"\nProcessing page {page_no}...")
             page = doc[page_no - 1]
             image = OUT / f"page_{page_no}.png"
             text_file = OUT / f"page_{page_no}_ocr.txt"
@@ -72,10 +72,10 @@ def main() -> None:
             text_file.write_text(result.stdout, encoding="utf-8")
             print("Characters:", len(result.stdout))
             print("Saved:", text_file)
-            print("\\nOCR PREVIEW:")
+            print("\nOCR PREVIEW:")
             print(result.stdout[:1500])
 
-    print("\\nOCR TEST FINISHED")
+    print("\nOCR TEST FINISHED")
 
 
 if __name__ == "__main__":
