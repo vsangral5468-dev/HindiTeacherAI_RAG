@@ -188,8 +188,20 @@ def upsert_chunk(conn, record: dict[str, Any]) -> uuid.UUID:
         evidence_id = EXCLUDED.evidence_id, chunk_index = EXCLUDED.chunk_index,
         evidence_type = EXCLUDED.evidence_type, language_code = EXCLUDED.language_code,
         chunk_text = EXCLUDED.chunk_text, chunk_sha256 = EXCLUDED.chunk_sha256,
-        qdrant_point_id = EXCLUDED.qdrant_point_id, corpus_version = EXCLUDED.corpus_version,
-        indexing_status = EXCLUDED.indexing_status, indexing_error = NULL, updated_at = now()
+        qdrant_point_id = CASE
+            WHEN htrag.rag_chunks.chunk_sha256 = EXCLUDED.chunk_sha256
+             AND htrag.rag_chunks.indexing_status = 'indexed'
+            THEN htrag.rag_chunks.qdrant_point_id
+            ELSE EXCLUDED.qdrant_point_id
+        END,
+        corpus_version = EXCLUDED.corpus_version,
+        indexing_status = CASE
+            WHEN htrag.rag_chunks.chunk_sha256 = EXCLUDED.chunk_sha256
+             AND htrag.rag_chunks.indexing_status = 'indexed'
+            THEN 'indexed'
+            ELSE EXCLUDED.indexing_status
+        END,
+        indexing_error = NULL, updated_at = now()
     RETURNING chunk_id
     """
     return conn.execute(sql, {
@@ -219,8 +231,8 @@ def upsert_contact(conn, record: dict[str, Any]) -> uuid.UUID:
         contact_id, document_id, contact_type, contact_value, normalized_value,
         context_label, evidence_id, confidence
     ) VALUES (
-        %(contact_id)s, %(document_id)s, %(contact_type)s, %(contact_value)s,
-        %(normalized_value)s, %(context_label)s, %(evidence_id)s, %(confidence)s
+        %(contact_id)s, %(document_id)s, %(contact_type)s, %(contact_value)s, %(normalized_value)s,
+        %(context_label)s, %(evidence_id)s, %(confidence)s
     )
     ON CONFLICT (contact_id) DO UPDATE SET
         document_id = EXCLUDED.document_id, contact_type = EXCLUDED.contact_type,

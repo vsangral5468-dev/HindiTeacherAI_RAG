@@ -49,25 +49,49 @@ def make_key(document_id: str, evidence_id: str, part_index: int, text: str) -> 
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def build_plan(rows: list[tuple], max_chars: int) -> list[dict[str, Any]]:
-    """Create deterministic chunk rows with a document-wide unique chunk_index.
+def build_plan(
+    rows: list[tuple],
+    max_chars: int,
+    existing_indexes: dict[tuple[str, str], int] | None = None,
+) -> list[dict[str, Any]]:
+    """Build chunks while retaining assigned indexes for unchanged stable keys.
 
-    part_index is local to one evidence record and participates in stable identity.
-    chunk_index is unique within a document/corpus version to satisfy the database
-    UNIQUE(document_id, chunk_index, corpus_version) constraint.
+    New keys receive monotonically increasing per-document indexes. This avoids
+    re-numbering existing rows when evidence is added or changed, which would
+    violate UNIQUE(document_id, chunk_index, corpus_version).
     """
     if max_chars < 200:
         raise ValueError("max_chars must be at least 200.")
-    plan: list[dict[str, Any]] = []
+    existing_indexes = existing_indexes or {}
     next_chunk_index: dict[str, int] = {}
+    for (document_id, _stable_key), chunk_index in existing_indexes.items():
+        next_chunk_index[document_id] = max(
+            next_chunk_index.get(document_id, 0), int(chunk_index) + 1
+        )
+
+    plan: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    used_indexes: set[tuple[str, int]] = set()
     for row in rows:
         evidence_id, doc_id, page_id, kind, text, page_number, verification = row
         document_id = str(doc_id)
-        parts = split_text(text or "", max_chars)
-        for part_index, chunk_text in enumerate(parts):
-            chunk_index = next_chunk_index.get(document_id, 0)
-            next_chunk_index[document_id] = chunk_index + 1
+        for part_index, chunk_text in enumerate(split_text(text or "", max_chars)):
             stable_key = make_key(document_id, str(evidence_id), part_index, chunk_text)
+            if stable_key in seen_keys:
+                raise RuntimeError(f"Duplicate planned stable_chunk_key: {stable_key}")
+            seen_keys.add(stable_key)
+            existing_key = (document_id, stable_key)
+            if existing_key in existing_indexes:
+                chunk_index = int(existing_indexes[existing_key])
+            else:
+                chunk_index = next_chunk_index.get(document_id, 0)
+                next_chunk_index[document_id] = chunk_index + 1
+            index_key = (document_id, chunk_index)
+            if index_key in used_indexes:
+                raise RuntimeError(
+                    f"Duplicate chunk_index {chunk_index} planned for document {document_id}"
+                )
+            used_indexes.add(index_key)
             plan.append({
                 "stable_chunk_key": stable_key, "document_id": document_id,
                 "page_id": str(page_id) if page_id else None,
@@ -86,7 +110,10 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
         raise ValueError("max_chars must be at least 200.")
     conn = connect()
     try:
-        where = "WHERE (e.document_id::text = %s OR d.stable_key = %s)" if document_id else ""
+        document_filter = (
+            "WHERE (e.document_id::text = %s OR d.stable_key = %s)"
+            if document_id else ""
+        )
         params = (document_id, document_id) if document_id else ()
         rows = conn.execute(f"""
             SELECT e.evidence_id, e.document_id, e.page_id, e.evidence_type,
@@ -95,22 +122,69 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
             FROM htdoc.evidence_records e
             JOIN htdoc.documents d ON d.document_id = e.document_id
             LEFT JOIN htdoc.document_pages p ON p.page_id = e.page_id
-            {where}
+            {document_filter}
             ORDER BY e.document_id, COALESCE(p.page_number, e.page_number, 0), e.evidence_id
         """, params).fetchall()
-        plan = build_plan(rows, max_chars)
+
+        existing_filter = (
+            "AND (c.document_id::text = %s OR d.stable_key = %s)"
+            if document_id else ""
+        )
+        existing_params = (CORPUS_VERSION, document_id, document_id) if document_id else (CORPUS_VERSION,)
+        existing_rows = conn.execute(f"""
+            SELECT c.document_id, c.stable_chunk_key, c.chunk_index
+            FROM htrag.rag_chunks c
+            JOIN htdoc.documents d ON d.document_id = c.document_id
+            WHERE c.corpus_version = %s {existing_filter}
+        """, existing_params).fetchall()
+        existing_indexes = {
+            (str(doc_id), str(stable_key)): int(chunk_index)
+            for doc_id, stable_key, chunk_index in existing_rows
+        }
+        plan = build_plan(rows, max_chars, existing_indexes)
+        stable_keys = [record["stable_chunk_key"] for record in plan]
+
+        stale_filter = (
+            """AND c.document_id IN (
+                   SELECT document_id FROM htdoc.documents
+                   WHERE document_id::text = %s OR stable_key = %s
+               )"""
+            if document_id else ""
+        )
+        stale_params = (
+            (CORPUS_VERSION, CORPUS_VERSION, document_id, document_id, stable_keys)
+            if document_id else (CORPUS_VERSION, CORPUS_VERSION, stable_keys)
+        )
+        stale_count = 0
         if apply:
             with conn.transaction():
                 for record in plan:
                     upsert_chunk(conn, record)
+                cursor = conn.execute(f"""
+                    UPDATE htrag.rag_chunks c
+                    SET indexing_status = 'stale', updated_at = now()
+                    WHERE c.indexing_status <> 'deleted'
+                      AND (
+                          c.corpus_version <> %s
+                          OR (
+                              c.corpus_version = %s
+                              AND NOT (c.stable_chunk_key = ANY(%s))
+                          )
+                      )
+                      {stale_filter}
+                """, stale_params)
+                stale_count = cursor.rowcount
+
         return {
             "status": "APPLIED" if apply else "DRY_RUN",
             "document_filter": document_id,
             "evidence_records": len(rows),
             "chunks_planned": len(plan),
             "chunks_persisted": len(plan) if apply else 0,
+            "stale_chunks_marked": stale_count,
             "corpus_version": CORPUS_VERSION,
             "qdrant_writes": False,
+            "existing_chunk_indexes_preserved": True,
             "chunk_indexes_unique_per_document": len({
                 (r["document_id"], r["chunk_index"]) for r in plan
             }) == len(plan),
@@ -126,8 +200,8 @@ def main() -> None:
     ap.add_argument("--max-chars", type=int, default=1400)
     ap.add_argument("--apply", action="store_true", help="Persist planned chunks to PostgreSQL.")
     args = ap.parse_args()
-    result = build(args.document_id, args.max_chars, args.apply)
     import json
+    result = build(args.document_id, args.max_chars, args.apply)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
