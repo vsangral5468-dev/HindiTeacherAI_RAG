@@ -21,7 +21,19 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test runtime dependencies
-        run: python -m pip install --upgrade qdrant-client "psycopg[binary]"
+        run: python -m pip install --upgrade qdrant-client "psycopg[binary]" pytest PyMuPDF Pillow
+      - name: Verify pytest collection for retrieval and manual diagnostics
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: >-
+          python -m pytest --collect-only -q
+          tests/test_hybrid_retrieval.py
+          tests/test_retrieval_quality.py
+          src/ocr/test_bodhan_resolution.py
+          src/ocr/test_bodhan_multipage.py
+          src/ocr/test_hindi_ocr.py
+          src/visual_intelligence/inventory/test_smask_colorspace.py
+
       - name: Run standard-library regression tests
         env:
           PYTHONPATH: ${{ github.workspace }}
