@@ -32,6 +32,30 @@ class PostgreSQLChunkPlanTests(unittest.TestCase):
             [("document-1", 0), ("document-2", 0)],
         )
 
+    def test_existing_indexes_are_preserved_when_new_evidence_is_added(self):
+        original_rows = [
+            ("evidence-a", "document-1", "page-a", "native_text",
+             "First evidence remains stable.", 1, "unverified"),
+            ("evidence-b", "document-1", "page-b", "native_text",
+             "Second evidence remains stable.", 2, "unverified"),
+        ]
+        original = build_plan(original_rows, 200)
+        existing = {
+            (row["document_id"], row["stable_chunk_key"]): row["chunk_index"]
+            for row in original
+        }
+        changed_rows = [
+            ("evidence-new", "document-1", "page-0", "native_text",
+             "New evidence is inserted before the existing rows.", 0, "unverified"),
+            *original_rows,
+        ]
+        rebuilt = build_plan(changed_rows, 200, existing)
+        by_key = {row["stable_chunk_key"]: row["chunk_index"] for row in rebuilt}
+        for row in original:
+            self.assertEqual(by_key[row["stable_chunk_key"]], row["chunk_index"])
+        new_row = next(row for row in rebuilt if row["evidence_id"] == "evidence-new")
+        self.assertGreater(new_row["chunk_index"], max(row["chunk_index"] for row in original))
+
     def test_chunk_plan_is_deterministic(self):
         rows = [
             ("evidence-a", "document-1", "page-a", "native_text",
