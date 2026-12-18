@@ -36,16 +36,29 @@ def main() -> None:
     args = ap.parse_args()
     if not 1 <= args.batch_size <= 32:
         raise ValueError("batch-size must be between 1 and 32.")
+
     conn = connect()
     client = QdrantClient(path=str(config.QDRANT_DIR))
     try:
         if not client.collection_exists(config.COLLECTION):
-            raise RuntimeError(f"Qdrant collection {config.COLLECTION} does not exist; refusing to create a replacement.")
-        where = "WHERE c.indexing_status IN ('pending','failed')" + (
-            " AND (c.document_id::text = %s OR d.stable_key = %s)" if args.document_id else ""
+            raise RuntimeError(
+                f"Qdrant collection {config.COLLECTION} does not exist; refusing to create a replacement."
+            )
+
+        document_filter = (
+            "AND (c.document_id::text = %s OR d.stable_key = %s)"
+            if args.document_id else ""
         )
         params = (args.document_id, args.document_id) if args.document_id else ()
-        rows = conn.execute(f"""
+
+        stale_rows = conn.execute(f"""
+            SELECT c.stable_chunk_key, c.qdrant_point_id
+            FROM htrag.rag_chunks c
+            JOIN htdoc.documents d ON d.document_id = c.document_id
+            WHERE c.indexing_status = 'stale' {document_filter}
+            ORDER BY c.document_id, c.chunk_index
+        """, params).fetchall()
+        pending_rows = conn.execute(f"""
             SELECT c.stable_chunk_key, c.document_id, c.evidence_id, c.page_id,
                    c.chunk_text, c.evidence_type, c.language_code, c.corpus_version,
                    c.chunk_index, COALESCE(p.page_number, e.page_number) AS page_number,
@@ -54,20 +67,50 @@ def main() -> None:
             JOIN htdoc.documents d ON d.document_id = c.document_id
             LEFT JOIN htdoc.document_pages p ON p.page_id = c.page_id
             LEFT JOIN htdoc.evidence_records e ON e.evidence_id = c.evidence_id
-            {where}
+            WHERE c.indexing_status IN ('pending','failed') {document_filter}
             ORDER BY c.document_id, c.chunk_index, c.stable_chunk_key
         """, params).fetchall()
+
+        stale_point_ids = [str(point_id) for _, point_id in stale_rows if point_id is not None]
         if not args.apply:
-            print(json.dumps({"status":"DRY_RUN","pending_chunks":len(rows),
-                "qdrant_collection":config.COLLECTION,"writes":False,
-                "payload_fields":["stable_chunk_key","document_id","evidence_id","page_id",
-                                  "chunk_index","page_number","evidence_type","language_code",
-                                  "corpus_version","document_title","document_filename"]},indent=2))
+            print(json.dumps({
+                "status": "DRY_RUN",
+                "pending_chunks": len(pending_rows),
+                "stale_chunks_to_retire": len(stale_rows),
+                "stale_qdrant_points_to_delete": len(stale_point_ids),
+                "qdrant_collection": config.COLLECTION,
+                "writes": False,
+                "payload_fields": [
+                    "stable_chunk_key", "document_id", "evidence_id", "page_id",
+                    "chunk_index", "page_number", "evidence_type", "language_code",
+                    "corpus_version", "document_title", "document_filename"
+                ],
+            }, indent=2))
             return
+
+        # Delete stale vectors first. If the following PostgreSQL update fails,
+        # retrying the idempotent Qdrant delete is safe.
+        for start in range(0, len(stale_point_ids), 256):
+            client.delete(
+                collection_name=config.COLLECTION,
+                points_selector=models.PointIdsList(points=stale_point_ids[start:start + 256]),
+                wait=True,
+            )
+
+        stale_keys = [stable_key for stable_key, _ in stale_rows]
+        if stale_keys:
+            with conn.transaction():
+                conn.execute("""
+                    UPDATE htrag.rag_chunks
+                    SET indexing_status = 'deleted', qdrant_point_id = NULL,
+                        indexing_error = NULL, updated_at = now()
+                    WHERE stable_chunk_key = ANY(%s) AND indexing_status = 'stale'
+                """, (stale_keys,))
+
         indexed = 0
-        for start in range(0, len(rows), args.batch_size):
-            batch = rows[start:start + args.batch_size]
-            vectors = embed([r[4] for r in batch])
+        for start in range(0, len(pending_rows), args.batch_size):
+            batch = pending_rows[start:start + args.batch_size]
+            vectors = embed([row[4] for row in batch])
             points = []
             for row, vector in zip(batch, vectors):
                 (stable_key, doc_id, evidence_id, page_id, chunk_text, kind, language,
@@ -92,8 +135,15 @@ def main() -> None:
                         WHERE stable_chunk_key = %s
                     """, (uuid.UUID(point.id), point.payload["stable_chunk_key"]))
             indexed += len(points)
-        print(json.dumps({"status":"INDEXED","indexed_chunks":indexed,
-            "qdrant_collection":config.COLLECTION,"collection_recreated":False},indent=2))
+
+        print(json.dumps({
+            "status": "INDEXED",
+            "indexed_chunks": indexed,
+            "retired_chunks": len(stale_rows),
+            "deleted_qdrant_points": len(stale_point_ids),
+            "qdrant_collection": config.COLLECTION,
+            "collection_recreated": False,
+        }, indent=2))
     finally:
         client.close()
         conn.close()
