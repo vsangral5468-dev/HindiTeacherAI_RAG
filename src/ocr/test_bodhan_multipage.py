@@ -47,7 +47,7 @@ def main() -> None:
                 print(f"SKIPPED: PDF does not contain page {page_number}")
                 continue
 
-            print("\\n" + "=" * 65)
+            print("\n" + "=" * 65)
             print(f"PAGE {page_number} | {DPI} DPI")
             page = doc[page_number - 1]
             image_path = OUTPUT_DIR / f"page_{page_number:03d}_{DPI}dpi.png"
@@ -74,7 +74,7 @@ def main() -> None:
     finally:
         doc.close()
 
-    print("\\nMULTI-PAGE BODHAN TEST FINISHED")
+    print("\nMULTI-PAGE BODHAN TEST FINISHED")
     print("Output:", OUTPUT_DIR)
 
 
