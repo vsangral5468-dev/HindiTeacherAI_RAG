@@ -46,7 +46,7 @@ def main() -> None:
         with Image.open(image_path) as image:
             width, height = image.size
 
-        print("\\n" + "=" * 60)
+        print("\n" + "=" * 60)
         print(f"Processing: {image_path.name}")
         print(f"Resolution: {width} x {height}")
         start = time.perf_counter()
@@ -64,10 +64,10 @@ def main() -> None:
         print(f"Blocks: {len(result.get('blocks', []))}")
         print(f"Markdown: {markdown_file}")
         print(f"JSON: {json_file}")
-        print("\\nOCR PREVIEW:")
+        print("\nOCR PREVIEW:")
         print(markdown[:2000])
 
-    print("\\nBODHAN RESOLUTION TEST COMPLETED")
+    print("\nBODHAN RESOLUTION TEST COMPLETED")
 
 
 if __name__ == "__main__":
