@@ -125,3 +125,31 @@ scripts/PHASE2_INSTALL_REQUIREMENTS.ps1 once if the project environment does
 not already contain them. This installs psycopg 3 with its binary wheel and
 the repository-tested qdrant-client 1.20.0. Bodhan IndicOCR remains in its
 separate environment; this does not install or merge OCR dependencies.
+
+
+## Read-only PostgreSQL/Qdrant consistency verification
+
+The verification command now checks more than aggregate point counts. It opens
+PostgreSQL in a read-only transaction, obtains the canonical stable chunk keys
+and recorded Qdrant point IDs for indexed rows, then retrieves those exact
+points from the existing Qdrant collection in bounded batches.
+
+Hybrid readiness requires all of the following:
+
+- PostgreSQL is reachable and has indexed chunks for the pilot corpus version.
+- No pending, failed, or stale chunks remain for that corpus version.
+- The existing Qdrant collection is present and its configured vector size
+  matches RAG_VECTOR_SIZE.
+- Every indexed PostgreSQL chunk has a recorded Qdrant point ID, that point
+  exists, and its stable_chunk_key payload exactly matches PostgreSQL.
+
+A large Qdrant points_count is not accepted as a substitute for matching
+canonical points. Legacy or unrelated points may remain in the collection;
+they cannot make a missing or mismatched canonical point pass. The verifier
+does not create, delete, upsert, or otherwise modify PostgreSQL or Qdrant data.
+Its only output write is the local verification_report.json file.
+
+The new unit tests cover missing canonical points, vector dimension mismatch,
+pending/failed/stale chunks, unavailable stores, and the zero-indexed-chunk
+case. Live acceptance still requires running the verifier against the user's
+actual PostgreSQL database and Qdrant collection.

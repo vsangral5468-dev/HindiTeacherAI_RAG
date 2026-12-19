@@ -346,3 +346,31 @@ model, Qwen vision server, Gemma model, or NLI model.
   ledger; no migration was applied by these repository changes.
 - No Qdrant collection was recreated and no document, OCR, visual, model or
   database data was deleted.
+
+
+## 12. Repository update — 2026-12-19
+
+This section supersedes the earlier pre-hybrid implementation status where
+those historical entries conflict with the current branch contents.
+
+- P2-5 hybrid retrieval is implemented in the repository: PostgreSQL lexical
+  retrieval, Qdrant dense retrieval, canonical stable-chunk identity, RRF,
+  Gemma hybrid answer integration, and deterministic citation provenance
+  validation are present. Live local ranking and generation acceptance remain
+  pending.
+- P2-4 has deterministic/idempotent indexing behavior and a stronger
+  read-only consistency verifier. The verifier now compares every indexed
+  PostgreSQL chunk's recorded Qdrant point ID and stable_chunk_key payload,
+  checks vector dimension, and refuses readiness when canonical points are
+  missing or mismatched. Live failure-injection and recovery acceptance remain
+  pending.
+- P2-6 deterministic citation/provenance checks are implemented. They do not
+  establish semantic entailment; semantic NLI review remains separate and
+  answer_approved remains false.
+- P2-1 migration ledger/checksum reconciliation, P2-2/P2-3 live ingestion and
+  model execution, and P2-7 target-PC end-to-end acceptance remain pending.
+- No database migration, Qdrant mutation, source-document deletion, OCR/visual
+  data deletion, or model deletion is performed by the verifier.
+
+The GitHub Actions regression workflow is the repository-level test gate. It
+does not replace the user's local Windows/PostgreSQL/Qdrant/model acceptance.

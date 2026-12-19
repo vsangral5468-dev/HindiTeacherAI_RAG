@@ -1,17 +1,23 @@
 from __future__ import annotations
+
 import json
 from collections import Counter
+
 from qdrant_client import QdrantClient
+
 from . import config
 from .common import read_jsonl, write_json
 from .postgres_store import connect
 
 CORPUS_VERSION = "rag-v2.1-hybrid-pilot"
+RETRIEVE_BATCH_SIZE = 256
 
 
-def postgres_snapshot() -> dict:
+def postgres_snapshot(include_chunk_refs: bool = False) -> dict:
+    """Read the authoritative PostgreSQL state without permitting writes."""
     conn = connect()
     try:
+        conn.execute("SET TRANSACTION READ ONLY")
         docs = conn.execute("SELECT count(*) FROM htdoc.documents").fetchone()[0]
         evidence = conn.execute("SELECT count(*) FROM htdoc.evidence_records").fetchone()[0]
         rows = conn.execute(
@@ -30,8 +36,10 @@ def postgres_snapshot() -> dict:
             (CORPUS_VERSION,),
         ).fetchall()
         status = {str(k): int(v) for k, v in rows}
-        return {
-            "connected": True, "documents": int(docs), "evidence_records": int(evidence),
+        snapshot = {
+            "connected": True,
+            "documents": int(docs),
+            "evidence_records": int(evidence),
             "chunks_by_status": status,
             "chunks_by_evidence_type": {str(k): int(v) for k, v in types},
             "chunks_by_language": {str(k): int(v) for k, v in languages},
@@ -40,8 +48,113 @@ def postgres_snapshot() -> dict:
             "failed_chunks": status.get("failed", 0),
             "stale_chunks": status.get("stale", 0),
         }
+        if include_chunk_refs:
+            refs = conn.execute(
+                """SELECT stable_chunk_key, qdrant_point_id
+                   FROM htrag.rag_chunks
+                   WHERE corpus_version = %s AND indexing_status = 'indexed'
+                   ORDER BY stable_chunk_key""",
+                (CORPUS_VERSION,),
+            ).fetchall()
+            snapshot["_indexed_chunk_refs"] = [
+                (str(stable_key), str(point_id) if point_id is not None else None)
+                for stable_key, point_id in refs
+            ]
+        return snapshot
     finally:
         conn.close()
+
+
+def qdrant_snapshot(indexed_chunk_refs: list[tuple[str, str | None]]) -> dict:
+    """Verify vector dimensions and exact PostgreSQL-to-Qdrant point identity."""
+    result = {
+        "exists": False,
+        "points_count": None,
+        "vector_size": None,
+        "vector_size_matches": False,
+        "expected_indexed_points": len(indexed_chunk_refs),
+        "canonical_points_found": 0,
+        "missing_canonical_points": 0,
+        "mismatched_payload_keys": 0,
+        "canonical_points_match": False,
+    }
+    if not config.QDRANT_DIR.exists():
+        return result
+
+    client = QdrantClient(path=str(config.QDRANT_DIR))
+    try:
+        if not client.collection_exists(config.COLLECTION):
+            return result
+        result["exists"] = True
+        info = client.get_collection(config.COLLECTION)
+        result["points_count"] = int(info.points_count or 0)
+
+        vectors = info.config.params.vectors
+        vector_size = getattr(vectors, "size", None)
+        result["vector_size"] = int(vector_size) if vector_size is not None else None
+        result["vector_size_matches"] = result["vector_size"] == config.VECTOR_SIZE
+
+        expected: dict[str, str] = {}
+        missing_id_refs = 0
+        for stable_key, point_id in indexed_chunk_refs:
+            if not point_id:
+                missing_id_refs += 1
+            else:
+                expected[point_id] = stable_key
+
+        found: dict[str, str | None] = {}
+        point_ids = list(expected)
+        for start in range(0, len(point_ids), RETRIEVE_BATCH_SIZE):
+            batch = point_ids[start:start + RETRIEVE_BATCH_SIZE]
+            points = client.retrieve(
+                collection_name=config.COLLECTION,
+                ids=batch,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for point in points:
+                payload = point.payload or {}
+                found[str(point.id)] = payload.get("stable_chunk_key")
+
+        mismatched = 0
+        matched = 0
+        for point_id, stable_key in expected.items():
+            if point_id not in found:
+                continue
+            if found[point_id] != stable_key:
+                mismatched += 1
+            else:
+                matched += 1
+
+        missing = len(expected) - len(found) + missing_id_refs
+        result.update({
+            "canonical_points_found": matched,
+            "missing_canonical_points": max(0, missing),
+            "mismatched_payload_keys": mismatched,
+            "canonical_points_match": (
+                len(indexed_chunk_refs) > 0
+                and matched == len(indexed_chunk_refs)
+                and missing == 0
+                and mismatched == 0
+            ),
+        })
+        return result
+    finally:
+        client.close()
+
+
+def hybrid_readiness(postgres: dict, qdrant: dict) -> bool:
+    """A high point count is insufficient: every canonical point must match."""
+    return bool(
+        postgres.get("connected")
+        and qdrant.get("exists")
+        and qdrant.get("vector_size_matches")
+        and qdrant.get("canonical_points_match")
+        and postgres.get("indexed_chunks", 0) > 0
+        and postgres.get("pending_chunks", 0) == 0
+        and postgres.get("failed_chunks", 0) == 0
+        and postgres.get("stale_chunks", 0) == 0
+    )
 
 
 def main() -> None:
@@ -58,33 +171,29 @@ def main() -> None:
             partial_visual += rec.get("status") == "partial"
         except Exception:
             pass
-    qdrant = {"exists": False}
-    if config.QDRANT_DIR.exists():
-        client = QdrantClient(path=str(config.QDRANT_DIR))
-        try:
-            qdrant["exists"] = client.collection_exists(config.COLLECTION)
-            if qdrant["exists"]:
-                info = client.get_collection(config.COLLECTION)
-                qdrant.update({"points_count": info.points_count, "status": str(info.status)})
-        finally:
-            client.close()
+
     try:
-        postgres = postgres_snapshot()
+        postgres = postgres_snapshot(include_chunk_refs=True)
+        indexed_refs = postgres.pop("_indexed_chunk_refs", [])
     except Exception as exc:
         postgres = {"connected": False, "error": f"{type(exc).__name__}: {exc}"}
+        indexed_refs = []
+
+    try:
+        qdrant = qdrant_snapshot(indexed_refs)
+    except Exception as exc:
+        qdrant = {
+            "exists": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "expected_indexed_points": len(indexed_refs),
+            "canonical_points_match": False,
+            "vector_size_matches": False,
+        }
 
     report = {
-        "schema_version": "rag-v2-verification-v2.0",
+        "schema_version": "rag-v2-verification-v2.1",
         "postgresql": postgres,
-        "hybrid_ready": bool(
-            postgres.get("connected") and qdrant.get("exists")
-            and qdrant.get("points_count") is not None
-            and qdrant.get("points_count", 0) >= postgres.get("indexed_chunks", 0)
-            and postgres.get("indexed_chunks", 0) > 0
-            and postgres.get("pending_chunks", 0) == 0
-            and postgres.get("failed_chunks", 0) == 0
-            and postgres.get("stale_chunks", 0) == 0
-        ),
+        "hybrid_ready": hybrid_readiness(postgres, qdrant),
         "text_chunks": len(text),
         "visual_jobs": len(jobs),
         "complete_visual_evidence": complete_visual,
