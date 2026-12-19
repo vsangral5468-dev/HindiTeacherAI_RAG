@@ -65,6 +65,27 @@ class PostgreSQLChunkPlanTests(unittest.TestCase):
         second = build_plan(rows, 200)
         self.assertEqual(first, second)
 
+    def test_language_code_is_preserved_for_hindi_and_english_chunks(self):
+        rows = [
+            ("evidence-hi", "document-hi", "page-hi", "ocr_text",
+             "यह हिंदी पाठ है।", 1, "unverified", "hi"),
+            ("evidence-en", "document-en", "page-en", "native_text",
+             "This is English text.", 1, "unverified", "en"),
+        ]
+        plan = build_plan(rows, 200)
+        self.assertEqual(
+            {row["document_id"]: row["language_code"] for row in plan},
+            {"document-hi": "hi", "document-en": "en"},
+        )
+
+    def test_language_names_are_normalised_to_language_codes(self):
+        rows = [
+            ("evidence-hi", "document-hi", "page-hi", "ocr_text",
+             "यह हिंदी पाठ है।", 1, "unverified", "Hindi"),
+        ]
+        plan = build_plan(rows, 200)
+        self.assertEqual(plan[0]["language_code"], "hi")
+
     def test_rejects_too_small_chunk_size(self):
         with self.assertRaises(ValueError):
             build_plan([], 199)

@@ -68,7 +68,7 @@ def run(
     if not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50.")
 
-    lexical = run_lexical(query, limit=limit * 3,
+    lexical = run_lexical(query, limit=min(limit * 3, 50),
                           document_id=document_id, evidence_type=evidence_type)
     vector = embed_query(query)
     conditions = []

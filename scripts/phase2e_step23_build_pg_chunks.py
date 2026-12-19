@@ -49,6 +49,18 @@ def make_key(document_id: str, evidence_id: str, part_index: int, text: str) -> 
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _normalise_language_code(value: Any) -> str:
+    raw = str(value or "und").strip().replace("_", "-").lower()
+    names = {
+        "hindi": "hi", "english": "en", "sanskrit": "sa", "urdu": "ur",
+        "bengali": "bn", "tamil": "ta", "telugu": "te", "marathi": "mr",
+        "gujarati": "gu", "punjabi": "pa", "kannada": "kn",
+        "malayalam": "ml", "odia": "or", "oriya": "or", "assamese": "as",
+    }
+    raw = names.get(raw, raw)
+    return raw if re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*", raw) else "und"
+
+
 def build_plan(
     rows: list[tuple],
     max_chars: int,
@@ -73,7 +85,8 @@ def build_plan(
     seen_keys: set[str] = set()
     used_indexes: set[tuple[str, int]] = set()
     for row in rows:
-        evidence_id, doc_id, page_id, kind, text, page_number, verification = row
+        evidence_id, doc_id, page_id, kind, text, page_number, verification = row[:7]
+        language_code = _normalise_language_code(row[7] if len(row) > 7 else "und")
         document_id = str(doc_id)
         for part_index, chunk_text in enumerate(split_text(text or "", max_chars)):
             stable_key = make_key(document_id, str(evidence_id), part_index, chunk_text)
@@ -96,7 +109,7 @@ def build_plan(
                 "stable_chunk_key": stable_key, "document_id": document_id,
                 "page_id": str(page_id) if page_id else None,
                 "evidence_id": str(evidence_id), "chunk_index": chunk_index,
-                "part_index": part_index, "evidence_type": kind, "language_code": "und",
+                "part_index": part_index, "evidence_type": kind, "language_code": language_code,
                 "chunk_text": chunk_text, "chunk_sha256": content_sha256(chunk_text),
                 "qdrant_point_id": None, "corpus_version": CORPUS_VERSION,
                 "indexing_status": "pending", "source_page_number": page_number,
@@ -118,7 +131,14 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
         rows = conn.execute(f"""
             SELECT e.evidence_id, e.document_id, e.page_id, e.evidence_type,
                    e.evidence_text, COALESCE(p.page_number, e.page_number),
-                   e.verification_status
+                   e.verification_status,
+                   COALESCE(
+                       NULLIF(p.text_language, 'und'),
+                       NULLIF(d.language_code, 'und'),
+                       NULLIF(d.language_codes[1], 'und'),
+                       NULLIF(e.provenance->>'language_code', 'und'),
+                       'und'
+                   ) AS language_code
             FROM htdoc.evidence_records e
             JOIN htdoc.documents d ON d.document_id = e.document_id
             LEFT JOIN htdoc.document_pages p ON p.page_id = e.page_id
@@ -189,6 +209,7 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
                 (r["document_id"], r["chunk_index"]) for r in plan
             }) == len(plan),
             "verification_statuses": sorted({r["verification_status"] for r in plan}),
+            "language_codes": sorted({r["language_code"] for r in plan}),
         }
     finally:
         conn.close()

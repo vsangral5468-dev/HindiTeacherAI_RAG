@@ -69,3 +69,34 @@ Visual search remains semantic retrieval over Qwen-generated visual descriptions
 - Step 23 marks chunks absent from the current evidence set (and chunks from older corpus versions) as `stale`.
 - Step 24 deletes stale deterministic Qdrant point IDs before marking those PostgreSQL rows `deleted`. If deletion succeeds but the database update fails, rerunning Step 24 safely retries the idempotent deletion.
 - Review Step 23 and Step 24 dry-run reports before using `--apply`. Run both apply steps in order so stale vectors are retired and current pending chunks are indexed.
+
+
+## Gemma answer integration and citation gate
+
+The RAG V2 answer entry point is python -m src.rag_v2.ask_gemma. It now calls
+the hybrid PostgreSQL lexical + Qdrant dense + RRF retriever, not the legacy
+dense-only retriever. Hybrid chunks are normalised into run-local source IDs
+(S1, S2, ...) carrying the canonical stable chunk key, document, filename,
+PDF page, evidence type, language, region and retrieval channels.
+
+Gemma 3:4B must cite each factual sentence with the supplied source IDs. The
+mandatory deterministic citation validator checks source-ID existence, exact
+quoted-text provenance and topic-overlap warnings. FAIL is a hard provenance
+failure. REVIEW_REQUIRED is a draft-only result, not an approved answer.
+PROVENANCE_CHECKS_PASSED means only that deterministic provenance checks
+passed; it does not establish semantic entailment. The local NLI validator
+remains a separate CPU screening step and must be run against the matching
+answer/evidence report before any high-stakes use.
+
+The command writes a timestamped report under
+data/processed/rag_v2/reports unless --report is supplied. A separate
+citation-validation JSON file is written alongside it. Use --document-id
+and --evidence-type to constrain retrieval where needed.
+
+## Language preservation in PostgreSQL chunks
+
+Step 23 now derives each chunk language from page language first, then
+document language metadata and evidence provenance. It normalises common
+language names (for example Hindi -> hi, English -> en) and preserves valid
+ISO-style language tags. Legacy unit fixtures without language metadata
+remain und; the live PostgreSQL query supplies available metadata.
