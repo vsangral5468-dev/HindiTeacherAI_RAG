@@ -100,3 +100,18 @@ document language metadata and evidence provenance. It normalises common
 language names (for example Hindi -> hi, English -> en) and preserves valid
 ISO-style language tags. Legacy unit fixtures without language metadata
 remain und; the live PostgreSQL query supplies available metadata.
+
+
+## Workspace-portable launchers
+
+The Phase 2 launchers now resolve the project root from their own script location.
+Python is resolved in this order: HINDI_TEACHER_PYTHON, the workspace-level
+Environments/HindiTeacherAI_RAG virtual environment, then a project .venv.
+The query launcher uses hybrid retrieval, and the Gemma launcher defaults to
+gemma3:4b. The old file-corpus index launcher delegates to the canonical
+PostgreSQL stable-chunk pipeline instead of creating a parallel index.
+
+After an explicit -Apply run, the PowerShell index launcher reads the generated
+verification report and stops unless PostgreSQL and Qdrant report a clean
+hybrid-ready state. A dry-run remains non-writing and does not require the
+hybrid-ready flag to be true.

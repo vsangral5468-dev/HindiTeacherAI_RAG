@@ -16,4 +16,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Qdrant indexing failed." }
     & $Python -m src.rag_v2.verify
     if ($LASTEXITCODE -ne 0) { throw "RAG V2 verification failed." }
+    if ($Apply) {
+        $VerifyPath = Join-Path $ProjectRoot "data\processed\rag_v2\reports\verification_report.json"
+        if (!(Test-Path $VerifyPath)) { throw "Verification report was not created: $VerifyPath" }
+        $Verify = Get-Content -LiteralPath $VerifyPath -Raw | ConvertFrom-Json
+        if (-not $Verify.hybrid_ready) {
+            throw "Hybrid index verification did not pass. Inspect $VerifyPath before continuing."
+        }
+        Write-Host "Hybrid PostgreSQL/Qdrant index verified." -ForegroundColor Green
+    }
 } finally { Pop-Location }

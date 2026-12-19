@@ -78,6 +78,8 @@ def main() -> None:
         "postgresql": postgres,
         "hybrid_ready": bool(
             postgres.get("connected") and qdrant.get("exists")
+            and qdrant.get("points_count") is not None
+            and qdrant.get("points_count", 0) >= postgres.get("indexed_chunks", 0)
             and postgres.get("indexed_chunks", 0) > 0
             and postgres.get("pending_chunks", 0) == 0
             and postgres.get("failed_chunks", 0) == 0
