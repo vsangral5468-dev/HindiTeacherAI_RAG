@@ -284,3 +284,65 @@ P2-1 remains **IN PROGRESS** pending PowerShell syntax/runtime validation and di
 - Audit formatting correction: `55d471fd46e934f0d17fd69f92e4b70e1b5a65fa`
 
 Static source checks after these commits confirmed 13 migration table declarations, 31 index declarations, an explicit existing-empty-database opt-in, PostgreSQL 16 guard, checksum mismatch refusal, and no database-drop/truncate/delete command in the installer. These checks are not a substitute for executing the PowerShell script or applying the migration.
+
+## 12. Phase 2 hybrid integration update — 2026-12-19
+
+The active integration branch is phase2/hybrid-retrieval-pilot. The following
+repository changes are now present on that branch:
+
+- Gemma 3:4B answer generation calls the PostgreSQL lexical + Qdrant dense
+  retriever and uses canonical stable_chunk_key identity for fused evidence.
+- Retrieved chunks are converted to run-local citation IDs with document,
+  filename, PDF page, evidence type, language, region and provenance metadata.
+- The deterministic citation validator is a mandatory provenance gate.
+  Unknown source IDs and quote mismatches fail; uncited Hindi claims are
+  detected; paraphrases remain REVIEW_REQUIRED. A provenance pass is never
+  labelled semantic approval. Local NLI screening remains a separate step.
+- Step 23 preserves page/document/evidence language metadata and fixes the
+  stale-chunk SQL parameter order.
+- The query and Gemma PowerShell launchers use hybrid retrieval. The previous
+  file-corpus index launcher delegates to the canonical PostgreSQL stable-chunk
+  indexer. Workspace paths and Python environment resolution are portable.
+- The hybrid verification report now includes PostgreSQL chunk status, evidence
+  type, language and Qdrant state. An explicit apply run stops if the hybrid
+  index is not ready.
+- requirements-phase2.txt declares psycopg 3 binary and qdrant-client 1.20.0.
+
+### Repository CI evidence
+
+The latest GitHub Actions run on this branch passed:
+- 18 pytest collection checks for retrieval and manual diagnostic modules.
+- 33 executed pytest tests covering retrieval quality, RRF, chunk planning,
+  language preservation, stale-update parameter order, Gemma integration,
+  and citation validation.
+- 192 standard-library regression tests.
+
+This is repository CI evidence only. It does not exercise the user's Windows
+filesystem, live PostgreSQL database, existing Qdrant collection, Bodhan OCR
+model, Qwen vision server, Gemma model, or NLI model.
+
+### Revised gate status
+
+| Gate | Current status |
+|---|---|
+| P2-0 remote hybrid source baseline | UPDATED; user's local untracked files still require preservation/reconciliation |
+| P2-1 PostgreSQL schema/migration | STATIC SOURCE REVIEW ONLY; local DB ledger/checksum and runtime preflight pending |
+| P2-2 PDF evidence publication | CODE PRESENT; local registry/evidence publication acceptance pending |
+| P2-3 Bodhan/Qwen processing | ROUTING AND IMPORT CODE PRESENT; actual local model inference pending |
+| P2-4 PostgreSQL/Qdrant recovery | Deterministic/idempotent chunk and point IDs present; failure-injection and live reconciliation tests pending |
+| P2-5 Hybrid retrieval | IMPLEMENTED IN REPOSITORY; live DB/Qdrant ranking acceptance pending |
+| P2-6 Gemma and citation gate | HYBRID GEMMA + DETERMINISTIC PROVENANCE GATE IMPLEMENTED; semantic NLI remains separate and no answer is automatically approved |
+| P2-7 End-to-end acceptance | PENDING on target PC |
+| P2-8 Clean-slate corpus reset | LOCKED until P2-7 passes and backups are verified |
+
+### Remaining scope that is deliberately not claimed complete
+
+- JPG/PNG ingestion adapter and image OCR orchestration remain open.
+- DOCX/XLSX/CSV have adapter-level extraction code but still need end-to-end
+  publication and retrieval acceptance.
+- The current PDF pilot must pass with a real registered document before
+  broad-corpus indexing.
+- Migration 001/002 must be reconciled with the live PostgreSQL migration
+  ledger; no migration was applied by these repository changes.
+- No Qdrant collection was recreated and no document, OCR, visual, model or
+  database data was deleted.
