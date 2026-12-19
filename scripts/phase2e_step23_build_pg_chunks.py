@@ -5,9 +5,10 @@ import hashlib
 import re
 from typing import Any
 
+from src.rag_v2 import config
 from src.rag_v2.postgres_store import connect, content_sha256, upsert_chunk
 
-CORPUS_VERSION = "rag-v2.1-hybrid-pilot"
+CORPUS_VERSION = config.CORPUS_VERSION
 
 
 def split_text(text: str, max_chars: int) -> list[str]:

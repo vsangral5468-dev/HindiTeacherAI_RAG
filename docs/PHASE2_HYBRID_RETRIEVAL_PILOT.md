@@ -153,3 +153,21 @@ The new unit tests cover missing canonical points, vector dimension mismatch,
 pending/failed/stale chunks, unavailable stores, and the zero-indexed-chunk
 case. Live acceptance still requires running the verifier against the user's
 actual PostgreSQL database and Qdrant collection.
+
+
+## Retrieval publication and corpus-version isolation
+
+PostgreSQL lexical retrieval now returns only chunks whose indexing status is
+`indexed` and whose corpus_version equals the canonical
+`config.CORPUS_VERSION`. Pending or failed chunks are not answer evidence,
+even if their text is already present in PostgreSQL.
+
+Qdrant dense retrieval applies the same corpus-version filter on every query,
+in addition to any document and evidence-type filters. This prevents legacy,
+stale, or unrelated points left in the shared collection from entering the
+hybrid result set. The corpus version is defined once in RAG V2 configuration
+and reused by chunk building, verification, and both retrieval channels.
+
+Regression tests assert SQL parameter ordering, indexed-only PostgreSQL
+selection, current-corpus filtering, and the combination of document and
+evidence-type constraints.

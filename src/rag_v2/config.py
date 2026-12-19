@@ -18,6 +18,7 @@ INDEX_CORPUS = RAG_V2_DIR / "index_corpus.jsonl"
 REPORT_DIR = RAG_V2_DIR / "reports"
 QDRANT_DIR = PROJECT_ROOT / "data" / "database" / "qdrant_rag_v2"
 COLLECTION = "hindi_teacher_multimodal_v1"
+CORPUS_VERSION = "rag-v2.1-hybrid-pilot"
 
 OLLAMA_EMBED_URL = os.environ.get("RAG_OLLAMA_EMBED_URL", "http://127.0.0.1:11434/api/embed")
 EMBED_MODEL = os.environ.get("RAG_EMBED_MODEL", "bge-m3")

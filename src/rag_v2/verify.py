@@ -9,7 +9,7 @@ from . import config
 from .common import read_jsonl, write_json
 from .postgres_store import connect
 
-CORPUS_VERSION = "rag-v2.1-hybrid-pilot"
+CORPUS_VERSION = config.CORPUS_VERSION
 RETRIEVE_BATCH_SIZE = 256
 
 

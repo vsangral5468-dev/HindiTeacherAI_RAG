@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import config
 from .postgres_store import connect
 
 
@@ -28,9 +29,10 @@ def run_lexical(
 
     clauses = [
         "c.search_vector @@ websearch_to_tsquery('simple', %s)",
-        "c.indexing_status NOT IN ('stale', 'deleted')",
+        "c.indexing_status = 'indexed'",
+        "c.corpus_version = %s",
     ]
-    params: list[Any] = [query]
+    params: list[Any] = [query, config.CORPUS_VERSION]
     if document_id:
         clauses.append("c.document_id = %s")
         params.append(document_id)

@@ -56,6 +56,22 @@ def reciprocal_rank_fusion(
     return ranked[:limit]
 
 
+def build_qdrant_filter(document_id: str | None = None, evidence_type: str | None = None):
+    """Restrict dense retrieval to the same published corpus as PostgreSQL."""
+    conditions = [models.FieldCondition(
+        key="corpus_version", match=models.MatchValue(value=config.CORPUS_VERSION)
+    )]
+    if document_id:
+        conditions.append(models.FieldCondition(
+            key="document_id", match=models.MatchValue(value=document_id)
+        ))
+    if evidence_type:
+        conditions.append(models.FieldCondition(
+            key="evidence_type", match=models.MatchValue(value=evidence_type)
+        ))
+    return models.Filter(must=conditions)
+
+
 def run(
     question: str,
     limit: int = 8,
@@ -71,14 +87,7 @@ def run(
     lexical = run_lexical(query, limit=min(limit * 3, 50),
                           document_id=document_id, evidence_type=evidence_type)
     vector = embed_query(query)
-    conditions = []
-    if document_id:
-        conditions.append(models.FieldCondition(key="document_id",
-            match=models.MatchValue(value=document_id)))
-    if evidence_type:
-        conditions.append(models.FieldCondition(key="evidence_type",
-            match=models.MatchValue(value=evidence_type)))
-    qfilter = models.Filter(must=conditions) if conditions else None
+    qfilter = build_qdrant_filter(document_id, evidence_type)
 
     if not config.QDRANT_DIR.exists():
         raise FileNotFoundError(f"RAG V2 Qdrant store not found: {config.QDRANT_DIR}")

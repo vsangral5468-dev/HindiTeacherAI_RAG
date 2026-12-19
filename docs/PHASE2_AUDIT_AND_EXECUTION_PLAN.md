@@ -374,3 +374,24 @@ those historical entries conflict with the current branch contents.
 
 The GitHub Actions regression workflow is the repository-level test gate. It
 does not replace the user's local Windows/PostgreSQL/Qdrant/model acceptance.
+
+
+## 13. Retrieval publication-isolation hardening — 2026-12-19
+
+A code review found that PostgreSQL lexical retrieval excluded stale/deleted
+chunks but could still return pending or failed chunks. Dense retrieval also
+did not explicitly filter the Qdrant payload by the active corpus version.
+This could allow unpublished or legacy evidence into a generated answer.
+
+The retrieval contract is now tightened:
+- PostgreSQL lexical results require indexing_status = 'indexed'.
+- PostgreSQL lexical results require the canonical current corpus_version.
+- Qdrant dense queries always filter to the same corpus_version.
+- Document and evidence-type filters are composed with the corpus filter.
+- The active corpus version is declared once in src/rag_v2/config.py and reused
+  by Step 23 and verification.
+- New tests cover SQL parameter order, publication status, and Qdrant filter
+  composition. CI runs these tests in the targeted Phase 2 suite.
+
+This is source-level hardening; local database, Qdrant, and model acceptance
+remains pending. No database or vector-store data was modified.
