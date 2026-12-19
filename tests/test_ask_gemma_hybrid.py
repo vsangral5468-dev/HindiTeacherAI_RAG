@@ -1,8 +1,12 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from src.rag_v2.ask_gemma import (
     build_messages,
     normalise_retrieval_results,
+    save_report,
     validate_generated_answer,
 )
 
@@ -77,6 +81,30 @@ class HybridGemmaIntegrationTests(unittest.TestCase):
         result = validate_generated_answer(evidence, "गर्मी से पानी वाष्प बन जाता है। [S1]")
         self.assertEqual(result["overall_status"], "REVIEW_REQUIRED")
         self.assertFalse(result["semantic_entailment_verified"])
+
+    def test_provenance_pass_never_claims_semantic_answer_approval(self):
+        evidence = [{
+            "source_id": "S1",
+            "document_filename": "Science.pdf",
+            "pdf_page_number": 9,
+            "content": "जल गर्म होकर वाष्प बनता है।",
+        }]
+        answer = "“जल गर्म होकर वाष्प बनता है।” [S1]"
+        validation = validate_generated_answer(evidence, answer)
+        with tempfile.TemporaryDirectory() as folder:
+            report_path = Path(folder) / "answer.json"
+            saved, validation_path = save_report(
+                report_path, "जल चक्र?", "gemma3:4b",
+                answer, evidence, validation,
+            )
+            report = json.loads(saved.read_text(encoding="utf-8"))
+            self.assertTrue(report["provenance_checks_passed"])
+            self.assertFalse(report["answer_approved"])
+            self.assertEqual(
+                report["answer_release_status"],
+                "PROVENANCE_ONLY_NOT_APPROVED",
+            )
+            self.assertTrue(validation_path.is_file())
 
     def test_exact_quote_can_pass_provenance_gate(self):
         evidence = [{

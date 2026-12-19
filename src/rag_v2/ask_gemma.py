@@ -157,8 +157,16 @@ def save_report(
         "ollama_endpoint": OLLAMA_CHAT_URL,
         "retrieval_mode": "postgresql_lexical_plus_qdrant_dense_rrf",
         "answer": answer,
-        "answer_approval_status": validation["overall_status"],
-        "answer_approved": validation["overall_status"] == "PROVENANCE_CHECKS_PASSED",
+        "provenance_gate_status": validation["overall_status"],
+        "provenance_checks_passed": validation["overall_status"] == "PROVENANCE_CHECKS_PASSED",
+        "answer_approved": False,
+        "answer_release_status": (
+            "BLOCKED_PROVENANCE_FAILURE"
+            if validation["overall_status"] == "FAIL"
+            else "DRAFT_REVIEW_REQUIRED"
+            if validation["overall_status"] == "REVIEW_REQUIRED"
+            else "PROVENANCE_ONLY_NOT_APPROVED"
+        ),
         "evidence_count": len(evidence),
         "evidence": evidence,
         "citation_validation": validation,
@@ -249,7 +257,7 @@ def main() -> None:
         elif validation["overall_status"] == "REVIEW_REQUIRED":
             print("DRAFT ONLY: human/semantic review is required; this is not an approved answer.")
         else:
-            print("PROVENANCE CHECKS PASSED. This is not a semantic truth guarantee.")
+            print("PROVENANCE CHECKS PASSED. Human/semantic approval is still required.")
         print("\nAnswer report:", saved_report)
         print("Citation validation:", validation_path)
     except (RuntimeError, OSError, ValueError) as exc:
