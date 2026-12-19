@@ -71,6 +71,19 @@ class CitationValidatorTests(unittest.TestCase):
         statuses = [c["status"] for u in result["units"] for c in u["checks"]]
         self.assertIn("FAIL_UNKNOWN_SOURCE", statuses)
 
+    def test_uncited_hindi_factual_sentence_requires_review(self):
+        result = validate_answer(
+            self.report,
+            "पानी गर्म होकर वाष्प बनता है और बादल बनते हैं।"
+        )
+        statuses = [
+            check["status"]
+            for unit in result["units"]
+            for check in unit["checks"]
+        ]
+        self.assertIn("REVIEW_MISSING_CITATION", statuses)
+        self.assertEqual(result["overall_status"], "REVIEW_REQUIRED")
+
     def test_paraphrase_is_not_declared_semantically_verified(self):
         answer = 'Sodium loses one electron and forms Na+. [S3]'
         result = validate_answer(self.report, answer)
