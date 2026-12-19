@@ -1,9 +1,19 @@
-param([string]$Question = "किसकी मिट्टी में हम उगे और किसमें हमें दाना-पानी मिला?", [int]$Limit = 8)
+param(
+    [string]$Question="किसकी मिट्टी में हम उगे और किसमें हमें दाना-पानी मिला?",
+    [int]$Limit=8,
+    [string]$DocumentId,
+    [ValidateSet("native_text","ocr_text","visual_ocr_text","visual_description","manual_annotation","external_reference")]
+    [string]$EvidenceType
+)
 $ErrorActionPreference = "Stop"
-$ProjectRoot = "E:\AI_Workspace\Projects\HindiTeacherAI_RAG"
-$Python = "E:\AI_Workspace\Environments\HindiTeacherAI_RAG\Scripts\python.exe"
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "Resolve-HindiTeacherPython.ps1")
+$Python = Resolve-HindiTeacherPython -ProjectRoot $ProjectRoot
 Push-Location $ProjectRoot
 try {
-    & $Python -m src.rag_v2.retrieve $Question --limit $Limit
-    if ($LASTEXITCODE -ne 0) { throw "RAG V2 retrieval failed." }
+    $RagArgs = @($Question,"--limit",$Limit)
+    if ($DocumentId) { $RagArgs += @("--document-id",$DocumentId) }
+    if ($EvidenceType) { $RagArgs += @("--evidence-type",$EvidenceType) }
+    & $Python -m src.rag_v2.hybrid_retrieve @RagArgs
+    if ($LASTEXITCODE -ne 0) { throw "Hybrid retrieval failed." }
 } finally { Pop-Location }
