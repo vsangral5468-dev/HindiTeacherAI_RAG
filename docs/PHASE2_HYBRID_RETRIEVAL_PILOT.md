@@ -115,3 +115,13 @@ After an explicit -Apply run, the PowerShell index launcher reads the generated
 verification report and stops unless PostgreSQL and Qdrant report a clean
 hybrid-ready state. A dry-run remains non-writing and does not require the
 hybrid-ready flag to be true.
+
+
+## Phase 2 Python runtime dependencies
+
+The PostgreSQL/Qdrant hybrid runtime requires the Python packages listed in
+requirements-phase2.txt. From the project root, run
+scripts/PHASE2_INSTALL_REQUIREMENTS.ps1 once if the project environment does
+not already contain them. This installs psycopg 3 with its binary wheel and
+the repository-tested qdrant-client 1.20.0. Bodhan IndicOCR remains in its
+separate environment; this does not install or merge OCR dependencies.
