@@ -395,3 +395,30 @@ The retrieval contract is now tightened:
 
 This is source-level hardening; local database, Qdrant, and model acceptance
 remains pending. No database or vector-store data was modified.
+
+
+## 14. Retrieval publication and embedding validation — 2026-12-19
+
+A subsequent source audit tightened the retrieval publication boundary and
+embedding ingestion contract:
+
+- PostgreSQL lexical search includes only chunks with indexing_status
+  `indexed` and the canonical active corpus version.
+- Qdrant dense search always filters to that same corpus version. Optional
+  document and evidence-type filters are composed with it.
+- The active corpus version is now a single configuration constant reused by
+  Step 23, verification, and both retrieval channels.
+- Step 24 validates the entire embedding response batch before Qdrant writes:
+  count, dimensions, numeric scalar types, and finite values. Invalid JSON,
+  UTF-8, network failures, empty inputs, NaN, and infinities fail closed.
+- New targeted tests cover SQL parameter ordering, publication status,
+  Qdrant filter composition, and malformed embedding responses.
+
+GitHub Actions run #98 passed the retrieval publication-isolation changes.
+Run #99 passed the embedding validation changes and the complete configured
+Phase 2 CI workflow. These are repository CI results only; no live Windows,
+PostgreSQL, Qdrant, Ollama, Bodhan, Qwen, or Gemma acceptance is implied.
+
+No PostgreSQL migration was applied. No Qdrant collection was created,
+recreated, or cleaned. No source, OCR, visual, database, or model data was
+deleted or modified by these code-only repository updates.
