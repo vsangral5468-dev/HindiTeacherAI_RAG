@@ -8,6 +8,6 @@ Push-Location $ProjectRoot
 try {
     & $Python -m pip install -r $Requirements
     if ($LASTEXITCODE -ne 0) { throw "Phase 2 Python dependency installation failed." }
-    & $Python -c "import psycopg, qdrant_client; print('psycopg:', psycopg.__version__); print('qdrant-client:', qdrant_client.__version__)"
+    & $Python -c "import psycopg; from importlib.metadata import version; print('psycopg:', psycopg.__version__); print('qdrant-client:', version('qdrant-client'))"
     if ($LASTEXITCODE -ne 0) { throw "Phase 2 dependency verification failed." }
 } finally { Pop-Location }
