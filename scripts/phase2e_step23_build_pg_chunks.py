@@ -118,6 +118,15 @@ def build_plan(
     return plan
 
 
+def _stale_update_params(
+    document_id: str | None, stable_keys: list[str]
+) -> tuple[Any, ...]:
+    # Placeholder order follows SQL: corpus, corpus, key array, document ID, stable key.
+    if document_id:
+        return (CORPUS_VERSION, CORPUS_VERSION, stable_keys, document_id, document_id)
+    return (CORPUS_VERSION, CORPUS_VERSION, stable_keys)
+
+
 def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any]:
     if max_chars < 200:
         raise ValueError("max_chars must be at least 200.")
@@ -171,10 +180,7 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
                )"""
             if document_id else ""
         )
-        stale_params = (
-            (CORPUS_VERSION, CORPUS_VERSION, document_id, document_id, stable_keys)
-            if document_id else (CORPUS_VERSION, CORPUS_VERSION, stable_keys)
-        )
+        stale_params = _stale_update_params(document_id, stable_keys)
         stale_count = 0
         if apply:
             with conn.transaction():

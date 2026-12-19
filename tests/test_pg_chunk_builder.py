@@ -1,6 +1,10 @@
 import unittest
 
-from scripts.phase2e_step23_build_pg_chunks import build_plan
+from scripts.phase2e_step23_build_pg_chunks import (
+    CORPUS_VERSION,
+    _stale_update_params,
+    build_plan,
+)
 
 
 class PostgreSQLChunkPlanTests(unittest.TestCase):
@@ -85,6 +89,16 @@ class PostgreSQLChunkPlanTests(unittest.TestCase):
         ]
         plan = build_plan(rows, 200)
         self.assertEqual(plan[0]["language_code"], "hi")
+
+    def test_stale_update_parameters_follow_sql_placeholder_order(self):
+        self.assertEqual(
+            _stale_update_params("document-1", ["chunk-a"]),
+            (CORPUS_VERSION, CORPUS_VERSION, ["chunk-a"], "document-1", "document-1"),
+        )
+        self.assertEqual(
+            _stale_update_params(None, ["chunk-a"]),
+            (CORPUS_VERSION, CORPUS_VERSION, ["chunk-a"]),
+        )
 
     def test_rejects_too_small_chunk_size(self):
         with self.assertRaises(ValueError):

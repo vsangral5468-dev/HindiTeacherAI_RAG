@@ -20,7 +20,6 @@ CITATION_RE = re.compile(r"\[(S\d+)\]", re.IGNORECASE)
 # Double quotes only: avoids treating possessives/contractions as quotations.
 QUOTE_RE = re.compile(r'“([^”]{3,})”|"([^"\n]{3,})"|‘([^’]{3,})’')
 # Tokenise Unicode letters, combining marks and numbers, including Devanagari.
-WORD_RE = re.compile(r".+", re.DOTALL)
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "because", "been", "being",
     "by", "can", "do", "does", "during", "for", "from", "has", "have", "in",
@@ -117,9 +116,17 @@ def _claim_units(answer: str) -> list[str]:
         line = re.sub(r"^\s*(?:[-*•]+|\d+[.)])\s*", "", line)
         if not line or line.startswith("#") or line in {"---", "***"}:
             continue
-        # Split only after sentence punctuation followed by likely sentence start.
-        parts = re.split(r"(?<=[.!?])\s+(?=(?:[A-Z0-9*\"“(]))", line)
-        units.extend(part.strip() for part in parts if part.strip())
+        # Keep source markers attached to the sentence they cite. Include Hindi
+        # danda/double-danda as sentence boundaries, not just Latin punctuation.
+        start = 0
+        for boundary in re.finditer(r"[.!?।॥](?:\s*\[S\d+\])*(?=\s|$)", line, re.I):
+            part = line[start:boundary.end()].strip()
+            if part:
+                units.append(part)
+            start = boundary.end()
+        tail = line[start:].strip()
+        if tail:
+            units.append(tail)
     return units
 
 
