@@ -171,3 +171,17 @@ and reused by chunk building, verification, and both retrieval channels.
 Regression tests assert SQL parameter ordering, indexed-only PostgreSQL
 selection, current-corpus filtering, and the combination of document and
 evidence-type constraints.
+
+
+## Embedding response validation before Qdrant writes
+
+The Step 24 embedding client now validates the entire batch response before
+constructing or upserting Qdrant points. It rejects empty input, response-count
+mismatches, incorrect vector dimensions, booleans/non-numeric values, and
+non-finite values (NaN or positive/negative infinity). Valid numeric values
+are normalised to Python floats. Network, invalid UTF-8, and invalid JSON
+failures are surfaced as explicit runtime errors.
+
+This prevents malformed embedding output from reaching the vector store.
+Regression tests cover all of these rejection paths. The tests do not replace
+a live Ollama/BGE-M3 inference check on the target Windows machine.

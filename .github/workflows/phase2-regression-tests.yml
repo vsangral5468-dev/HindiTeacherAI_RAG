@@ -30,6 +30,7 @@ jobs:
           tests/test_hybrid_retrieval.py
           tests/test_hybrid_corpus_filter.py
           tests/test_lexical_retrieval.py
+          tests/test_pg_embedding_validation.py
           tests/test_retrieval_quality.py
           src/ocr/test_bodhan_resolution.py
           src/ocr/test_bodhan_multipage.py
@@ -45,6 +46,7 @@ jobs:
           tests/test_hybrid_retrieval.py
           tests/test_hybrid_corpus_filter.py
           tests/test_lexical_retrieval.py
+          tests/test_pg_embedding_validation.py
           tests/test_pg_chunk_builder.py
           tests/test_ask_gemma_hybrid.py
 

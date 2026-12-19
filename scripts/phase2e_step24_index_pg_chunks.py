@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import uuid
+import urllib.error
 import urllib.request
 
 from qdrant_client import QdrantClient, models
@@ -14,18 +16,44 @@ POINT_NAMESPACE = "hindi-teacher-rag-v2-chunk:"
 
 
 def embed(texts: list[str]) -> list[list[float]]:
+    if not texts or any(not isinstance(text, str) or not text.strip() for text in texts):
+        raise ValueError("Embedding input must contain non-empty text strings.")
     body = json.dumps({"model": config.EMBED_MODEL, "input": texts}, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(config.OLLAMA_EMBED_URL, data=body,
         headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=300) as response:
-        result = json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=300) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError(f"Embedding request failed: {exc}") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Embedding endpoint returned invalid JSON/UTF-8.") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("Embedding endpoint returned an unexpected response.")
     vectors = result.get("embeddings")
     if not isinstance(vectors, list) or len(vectors) != len(texts):
         raise RuntimeError("Embedding response count mismatch.")
-    for vector in vectors:
+
+    checked: list[list[float]] = []
+    for vector_index, vector in enumerate(vectors):
         if not isinstance(vector, list) or len(vector) != config.VECTOR_SIZE:
-            raise RuntimeError("Embedding vector dimension mismatch.")
-    return vectors
+            raise RuntimeError(
+                f"Embedding vector {vector_index} dimension mismatch: expected {config.VECTOR_SIZE}."
+            )
+        checked_vector: list[float] = []
+        for value_index, value in enumerate(vector):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise RuntimeError(
+                    f"Embedding value [{vector_index}][{value_index}] is not numeric."
+                )
+            number = float(value)
+            if not math.isfinite(number):
+                raise RuntimeError(
+                    f"Embedding value [{vector_index}][{value_index}] is not finite."
+                )
+            checked_vector.append(number)
+        checked.append(checked_vector)
+    return checked
 
 
 def main() -> None:
