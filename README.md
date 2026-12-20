@@ -64,11 +64,11 @@ The 32 GB plan is a conservative operating policy, not a claim that every model 
 
 | Format | Intended processing |
 |---|---|
-| PDF | Native text/layout extraction; page-wise OCR fallback for scanned or text-poor pages |
-| DOCX | Paragraphs, headings, tables, headers/footers, and supported embedded content |
-| XLSX | Workbook/sheet structure, headers, rows, cells, and tabular relationships |
-| CSV | Streaming row/column extraction with encoding and delimiter detection |
-| JPG / PNG | Image validation, orientation/preprocessing, OCR, and selective visual analysis |
+| PDF | Native extraction plus Bodhan/Qwen page and region pipeline; live acceptance pending |
+| DOCX | Adapter-level paragraph/table extraction exists; hybrid persistence acceptance pending |
+| XLSX | Adapter-level workbook/cell extraction exists; hybrid persistence acceptance pending |
+| CSV | Adapter-level streaming extraction exists; hybrid persistence acceptance pending |
+| JPG / PNG | Planned; a validated image adapter and dedicated OCR orchestration are still open |
 
 See docs/DOCUMENT_PROCESSING.md.
 
@@ -88,7 +88,7 @@ See docs/DOCUMENT_PROCESSING.md.
 - **In progress / requires verification:** code exists but integration or end-to-end testing remains.
 - **Planned:** part of the future vision; not yet implemented and validated.
 
-The previous remote repository review was a static source audit. It did not execute the application, run the full local test suite, benchmark model memory, or verify live PostgreSQL/Qdrant/model-server behaviour. Local-only and untracked files must be reconciled before declaring the audit complete.
+The Phase 2 hybrid branch now connects PostgreSQL lexical retrieval and Qdrant dense retrieval to Gemma 3:4B, adds deterministic citation provenance checks, preserves language metadata in chunks, and includes workspace-portable launchers. GitHub Actions has passed the targeted pytest and standard-library regression suites. This still does not prove live PostgreSQL/Qdrant operation, Bodhan/Qwen inference, semantic NLI acceptance, or target-PC performance. Local-only and untracked files must be reconciled before declaring the audit complete.
 
 ## Reliability principles
 
@@ -101,4 +101,4 @@ The previous remote repository review was a static source audit. It did not exec
 
 ## Immediate next step
 
-Run the documented Bodhan OCR queue preflight and Qwen visual-queue preflight on the 32 GB target, then complete real-model validation, PostgreSQL/Qdrant publication, hybrid retrieval, and grounded-answer acceptance. Do not perform destructive corpus cleanup until the full Phase 2 acceptance suite passes and backups are verified.
+Synchronize the Phase 2 branch once, install the Phase 2 Python dependencies if missing, and complete the read-only PostgreSQL/schema and Qdrant preflights on the target PC. Then run the one-document PDF pilot through evidence publication, hybrid retrieval, Gemma, and citation/NLI review. Do not apply migrations or perform destructive corpus cleanup until the actual database state is reconciled, backups are verified, and the full acceptance suite passes.

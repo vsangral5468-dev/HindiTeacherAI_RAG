@@ -150,10 +150,15 @@ def run(
                 "rank": rank,
                 "score": round(float(point.score), 5),
                 "record_id": payload.get("record_id"),
+                "stable_chunk_key": payload.get("stable_chunk_key"),
                 "evidence_type": payload.get("evidence_type"),
                 "document_id": payload.get("document_id"),
+                "document_title": payload.get("document_title"),
                 "document_filename": payload.get("document_filename"),
+                "page_number": payload.get("page_number"),
                 "pdf_page_number": payload.get("pdf_page_number"),
+                "chunk_index": payload.get("chunk_index"),
+                "evidence_id": payload.get("evidence_id"),
                 "region_id": payload.get("region_id"),
                 "content": payload.get("content"),
                 "metadata": {
@@ -176,9 +181,9 @@ def run(
             print("Record ID:", item["record_id"])
             print(
                 "Source:",
-                item["document_filename"],
+                item["document_title"] or item["document_filename"],
                 "| page",
-                item["pdf_page_number"],
+                item["page_number"] or item["pdf_page_number"],
                 "| region",
                 item["region_id"],
             )

@@ -20,6 +20,7 @@ from common import (
     relative_to_project,
     sha256_bytes,
     sha256_file,
+    safe_document_folder_name,
     utc_now,
 )
 
@@ -256,7 +257,7 @@ def classify_region(
 
 
 def load_region_inputs(document: dict[str, Any], page_number: int) -> tuple[dict, list[dict], Path]:
-    doc_root = OUTPUT_ROOT / document["id"] / "visual_regions_v1"
+    doc_root = OUTPUT_ROOT / safe_document_folder_name(document["id"]) / "visual_regions_v1"
     manifest_path = doc_root / "manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Visual-region manifest missing: {manifest_path}")
@@ -376,8 +377,12 @@ def make_analysis_record(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Enrich existing visual region crops with native PDF text, geometry and conservative type hints.")
-    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all")
-    parser.add_argument("--pilot", action="store_true", help="Analyze Chemistry 12/4 and English 21 only.")
+    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all",
+                        help="Legacy alias for the original Chemistry/English selection.")
+    parser.add_argument("--document-id", action="append", default=None,
+                        help="Registered stable document ID from htdoc.documents; repeat for multiple IDs.")
+    parser.add_argument("--pilot", action="store_true",
+                        help="Analyze legacy pilot pages only; unavailable for arbitrary registered IDs.")
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--force", action="store_true", help="Rebuild analysis JSON only; region crops remain untouched.")
     return parser.parse_args()
@@ -399,7 +404,16 @@ def _load_existing_analysis(path: Path, source_hash: str, crop_hash: str) -> dic
 
 def main() -> int:
     args = parse_args()
-    document_ids = DOCUMENTS[args.document]
+    if args.document_id:
+        if args.document != "all":
+            raise ValueError("Use either --document-id or the legacy --document selector, not both.")
+        document_ids = list(dict.fromkeys(value.strip() for value in args.document_id))
+        if any(not value for value in document_ids):
+            raise ValueError("--document-id values must be non-empty.")
+        if args.pilot and any(value not in PILOT_PAGES for value in document_ids):
+            raise ValueError("--pilot is only defined for the legacy Chemistry/English IDs; omit it for a registered document.")
+    else:
+        document_ids = DOCUMENTS[args.document]
     documents = load_registered_documents(document_ids)
     pymupdf = load_pymupdf()
     selected_pages: dict[str, list[int]] = {}
@@ -482,7 +496,7 @@ def main() -> int:
 
         for document_id in document_ids:
             document = documents[document_id]
-            output_doc_root = OUTPUT_ROOT / document_id / "visual_region_analysis_v1"
+            output_doc_root = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_region_analysis_v1"
             output_doc_root.mkdir(parents=True, exist_ok=True)
             analysis_manifest_path = output_doc_root / "analysis_manifest.json"
             if analysis_manifest_path.is_file():

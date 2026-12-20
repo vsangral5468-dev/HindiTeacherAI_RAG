@@ -1,15 +1,9 @@
+[CmdletBinding()]
+param([string]$DocumentId,[switch]$Apply)
 $ErrorActionPreference = "Stop"
-$ProjectRoot = "E:\AI_Workspace\Projects\HindiTeacherAI_RAG"
-$Python = "E:\AI_Workspace\Environments\HindiTeacherAI_RAG\Scripts\python.exe"
-Push-Location $ProjectRoot
-try {
-    Write-Host "========== MERGE TEXT + COMPLETED VISUAL EVIDENCE ==========" -ForegroundColor Cyan
-    & $Python -m src.rag_v2.build_index_corpus
-    if ($LASTEXITCODE -ne 0) { throw "Index corpus build failed." }
-    Write-Host "========== EMBED WITH BGE-M3 AND INDEX IN NEW QDRANT STORE ==========" -ForegroundColor Cyan
-    & $Python -m src.rag_v2.index_qdrant --batch-size 8
-    if ($LASTEXITCODE -ne 0) { throw "Qdrant indexing failed." }
-    Write-Host "========== VERIFY ==========" -ForegroundColor Cyan
-    & $Python -m src.rag_v2.verify
-    if ($LASTEXITCODE -ne 0) { throw "RAG V2 verification failed." }
-} finally { Pop-Location }
+$Canonical = Join-Path $PSScriptRoot "04_BUILD_RAG_V2_INDEX_F.ps1"
+if (!(Test-Path $Canonical)) { throw "Canonical hybrid indexer missing: $Canonical" }
+Write-Warning "Legacy file-corpus indexer retired; using PostgreSQL stable-chunk indexing."
+if ($DocumentId) { & $Canonical -DocumentId $DocumentId -Apply:$Apply }
+else { & $Canonical -Apply:$Apply }
+if ($LASTEXITCODE -ne 0) { throw "Canonical hybrid indexer failed." }

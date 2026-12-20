@@ -14,6 +14,7 @@ from common import (
     load_registered_documents,
     relative_to_project,
     sha256_file,
+    safe_document_folder_name,
     utc_now,
 )
 
@@ -25,13 +26,23 @@ DOCUMENTS = {"all": [CHEMISTRY_ID, ENGLISH_ID], "chemistry": [CHEMISTRY_ID], "en
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Verify Render-First V2 visual-region crops and provenance.")
-    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all")
+    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all",
+                        help="Legacy alias for the original Chemistry/English selection.")
+    parser.add_argument("--document-id", action="append", default=None,
+                        help="Registered stable document ID from htdoc.documents; repeat for multiple IDs.")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    document_ids = DOCUMENTS[args.document]
+    if args.document_id:
+        if args.document != "all":
+            raise ValueError("Use either --document-id or the legacy --document selector, not both.")
+        document_ids = list(dict.fromkeys(value.strip() for value in args.document_id))
+        if any(not value for value in document_ids):
+            raise ValueError("--document-id values must be non-empty.")
+    else:
+        document_ids = DOCUMENTS[args.document]
     documents = load_registered_documents(document_ids)
     pymupdf = load_pymupdf()
     checks: list[dict[str, Any]] = []
@@ -39,7 +50,7 @@ def main() -> int:
 
     for document_id in document_ids:
         document = documents[document_id]
-        doc_root = OUTPUT_ROOT / document_id / "visual_regions_v1"
+        doc_root = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_regions_v1"
         manifest_path = doc_root / "manifest.json"
         if not manifest_path.is_file():
             failures.append({"document_id": document_id, "error": "Visual-region manifest is missing"})

@@ -19,7 +19,7 @@ from typing import Any
 CITATION_RE = re.compile(r"\[(S\d+)\]", re.IGNORECASE)
 # Double quotes only: avoids treating possessives/contractions as quotations.
 QUOTE_RE = re.compile(r'“([^”]{3,})”|"([^"\n]{3,})"|‘([^’]{3,})’')
-WORD_RE = re.compile(r"[a-z]+|\d+(?:\.\d+)?|[a-z]+\d+[a-z0-9]*", re.IGNORECASE)
+# Tokenise Unicode letters, combining marks and numbers, including Devanagari.
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "because", "been", "being",
     "by", "can", "do", "does", "during", "for", "from", "has", "have", "in",
@@ -43,7 +43,18 @@ def normalize_text(value: str) -> str:
 def tokenize_anchors(value: str) -> set[str]:
     """Extract simple content anchors. This is a warning signal, not entailment."""
     result: set[str] = set()
-    for match in WORD_RE.findall(normalize_text(value)):
+    words: list[str] = []
+    current: list[str] = []
+    for character in normalize_text(value):
+        category = unicodedata.category(character)
+        if category[0] in {"L", "M", "N"}:
+            current.append(character)
+        elif current:
+            words.append("".join(current))
+            current = []
+    if current:
+        words.append("".join(current))
+    for match in words:
         token = match.casefold()
         if token in STOPWORDS or len(token) < 3:
             continue
@@ -105,9 +116,17 @@ def _claim_units(answer: str) -> list[str]:
         line = re.sub(r"^\s*(?:[-*•]+|\d+[.)])\s*", "", line)
         if not line or line.startswith("#") or line in {"---", "***"}:
             continue
-        # Split only after sentence punctuation followed by likely sentence start.
-        parts = re.split(r"(?<=[.!?])\s+(?=(?:[A-Z0-9*\"“(]))", line)
-        units.extend(part.strip() for part in parts if part.strip())
+        # Keep source markers attached to the sentence they cite. Include Hindi
+        # danda/double-danda as sentence boundaries, not just Latin punctuation.
+        start = 0
+        for boundary in re.finditer(r"[.!?।॥](?:\s*\[S\d+\])*(?=\s|$)", line, re.I):
+            part = line[start:boundary.end()].strip()
+            if part:
+                units.append(part)
+            start = boundary.end()
+        tail = line[start:].strip()
+        if tail:
+            units.append(tail)
     return units
 
 

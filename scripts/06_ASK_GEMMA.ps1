@@ -1,13 +1,20 @@
 param(
     [Parameter(Mandatory=$true)][string]$Question,
-    [Parameter(Mandatory=$true)][string]$Model,
-    [int]$TopK = 8
+    [string]$Model="gemma3:4b",
+    [int]$TopK=8,
+    [string]$DocumentId,
+    [ValidateSet("native_text","ocr_text","visual_ocr_text","visual_description","manual_annotation","external_reference")]
+    [string]$EvidenceType
 )
 $ErrorActionPreference = "Stop"
-$ProjectRoot = "E:\AI_Workspace\Projects\HindiTeacherAI_RAG"
-$Python = "E:\AI_Workspace\Environments\HindiTeacherAI_RAG\Scripts\python.exe"
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "Resolve-HindiTeacherPython.ps1")
+$Python = Resolve-HindiTeacherPython -ProjectRoot $ProjectRoot
 Push-Location $ProjectRoot
 try {
-    & $Python -m src.rag_v2.ask_gemma $Question --model $Model --top-k $TopK
-    if ($LASTEXITCODE -ne 0) { throw "Grounded answer generation failed." }
+    $RagArgs = @($Question,"--model",$Model,"--top-k",$TopK)
+    if ($DocumentId) { $RagArgs += @("--document-id",$DocumentId) }
+    if ($EvidenceType) { $RagArgs += @("--evidence-type",$EvidenceType) }
+    & $Python -m src.rag_v2.ask_gemma @RagArgs
+    if ($LASTEXITCODE -ne 0) { throw "Hybrid Gemma answer failed." }
 } finally { Pop-Location }

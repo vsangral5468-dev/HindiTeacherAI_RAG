@@ -31,7 +31,8 @@ DOCUMENTS = {
     "english": [ENGLISH_ID],
 }
 PILOT_PAGES = {CHEMISTRY_ID: [12, 4], ENGLISH_ID: [21]}
-DEFAULT_MODEL_DIR = Path(r"E:\AI_Workspace\Models\BodhanIndicOCR")
+WORKSPACE_ROOT = PROJECT_ROOT.parent.parent
+DEFAULT_MODEL_DIR = WORKSPACE_ROOT / "Models" / "BodhanIndicOCR"
 
 
 def atomic_write_text(path: Path, text: str) -> None:

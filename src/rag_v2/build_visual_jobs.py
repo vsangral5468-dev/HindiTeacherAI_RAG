@@ -7,6 +7,7 @@ from typing import Any
 
 from . import config
 from .common import load_json, resolve_project_path, write_json, write_jsonl
+from src.render_first_v2.common import safe_document_folder_name
 
 ELIGIBLE_ROLES = {
     "raster_visual_candidate",
@@ -131,7 +132,7 @@ def build() -> dict[str, Any]:
     dual_routed_regions = 0
     ocr_only_regions = 0
     full_page_fallbacks = 0
-    docs = sorted(config.RENDER_FIRST_DIR.glob("DOC_*"))
+    docs = sorted(path for path in config.RENDER_FIRST_DIR.iterdir() if path.is_dir()) if config.RENDER_FIRST_DIR.is_dir() else []
     for doc_dir in docs:
         manifest_path = doc_dir / "visual_region_analysis_v1" / "analysis_manifest.json"
         if not manifest_path.exists():
@@ -155,7 +156,13 @@ def build() -> dict[str, Any]:
             pdf_page = int(page_analysis.get("pdf_page_number") or page_key)
             visual_jobs_before_page = len(jobs)
 
-            canonical_path = config.CANONICAL_DIR / document_id / f"page_{pdf_page:04d}.json"
+            # Stable IDs (for example sha256:<digest>) are database identities,
+            # not Windows paths. Use the same sanitized folder as render_first_v2.
+            canonical_path = (
+                config.CANONICAL_DIR
+                / safe_document_folder_name(document_id)
+                / f"page_{pdf_page:04d}.json"
+            )
             canonical_text = ""
             canonical_sha = None
             if canonical_path.exists():

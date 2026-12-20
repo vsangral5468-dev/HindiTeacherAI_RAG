@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from common import OUTPUT_ROOT, PROJECT_ROOT, atomic_write_json, load_registered_documents, sha256_file, utc_now
+from common import OUTPUT_ROOT, PROJECT_ROOT, atomic_write_json, load_registered_documents, safe_document_folder_name, sha256_file, utc_now
 
 ALGORITHM_VERSION = "visual-region-analysis-v1.0"
 DOCUMENTS = {
@@ -18,13 +18,23 @@ DOCUMENTS = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Verify visual-region analysis outputs and source provenance.")
-    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all")
+    parser.add_argument("--document", choices=("all", "chemistry", "english"), default="all",
+                        help="Legacy alias for the original Chemistry/English selection.")
+    parser.add_argument("--document-id", action="append", default=None,
+                        help="Registered stable document ID from htdoc.documents; repeat for multiple IDs.")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    document_ids = DOCUMENTS[args.document]
+    if args.document_id:
+        if args.document != "all":
+            raise ValueError("Use either --document-id or the legacy --document selector, not both.")
+        document_ids = list(dict.fromkeys(value.strip() for value in args.document_id))
+        if any(not value for value in document_ids):
+            raise ValueError("--document-id values must be non-empty.")
+    else:
+        document_ids = DOCUMENTS[args.document]
     documents = load_registered_documents(document_ids)
     checks: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
@@ -33,9 +43,9 @@ def main() -> int:
     for document_id in document_ids:
         document = documents[document_id]
         source_hash = sha256_file(document["pdf_path"])
-        doc_root = OUTPUT_ROOT / document_id / "visual_region_analysis_v1"
+        doc_root = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_region_analysis_v1"
         manifest_path = doc_root / "analysis_manifest.json"
-        region_manifest_path = OUTPUT_ROOT / document_id / "visual_regions_v1" / "manifest.json"
+        region_manifest_path = OUTPUT_ROOT / safe_document_folder_name(document_id) / "visual_regions_v1" / "manifest.json"
         if source_hash != document["sha256"]:
             failures.append({"document_id": document_id, "error": "Source PDF no longer matches registry hash"})
             continue
