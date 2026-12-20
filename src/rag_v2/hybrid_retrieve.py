@@ -10,6 +10,16 @@ from .lexical_retrieve import run_lexical
 from .retrieve import embed_query
 
 
+_PROVENANCE_FIELDS = (
+    "document_id",
+    "page_id",
+    "evidence_id",
+    "page_number",
+    "evidence_type",
+    "language_code",
+)
+
+
 def _fusion_key(row: dict[str, Any]) -> str | None:
     """Use only the canonical PostgreSQL key to identify the same chunk.
 
@@ -23,17 +33,70 @@ def _fusion_key(row: dict[str, Any]) -> str | None:
     return None
 
 
+def _provenance_value(row: dict[str, Any], field: str) -> Any:
+    """Read a provenance field without manufacturing a fallback value."""
+    if field == "page_number":
+        return row.get("page_number") if row.get("page_number") is not None else row.get("pdf_page_number")
+    return row.get(field)
+
+
+def _same_value(left: Any, right: Any) -> bool:
+    """Compare observed metadata defensively, including unusual JSON values."""
+    try:
+        return type(left) is type(right) and left == right
+    except Exception:
+        return left is right
+
+
+def _normalise_provenance(
+    lexical: dict[str, Any] | None,
+    dense: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Retain observed channel values and explicitly expose disagreements."""
+    channels = (("lexical", lexical), ("dense", dense))
+    values: dict[str, list[Any]] = {}
+    conflicts: list[dict[str, Any]] = []
+
+    for field in _PROVENANCE_FIELDS:
+        observed: list[Any] = []
+        by_channel: dict[str, Any] = {}
+        for channel, row in channels:
+            if row is None:
+                continue
+            value = _provenance_value(row, field)
+            if value is None or value == "":
+                continue
+            by_channel[channel] = value
+            if not any(_same_value(value, existing) for existing in observed):
+                observed.append(value)
+        values[field] = observed
+        if len(observed) > 1:
+            conflicts.append({
+                "field": field,
+                "values": observed.copy(),
+                "sources": by_channel,
+            })
+
+    return {**values, "conflicts": conflicts}
+
+
 def reciprocal_rank_fusion(
     lexical: list[dict[str, Any]],
     dense: list[dict[str, Any]],
     limit: int,
     k: int = 60,
 ) -> list[dict[str, Any]]:
-    """Fuse PostgreSQL and Qdrant rankings by canonical chunk identity."""
+    """Fuse PostgreSQL and Qdrant rankings by canonical chunk identity.
+
+    The original channel records remain untouched. Channel scores/ranks and
+    normalized provenance are additive fields; conflicts are reported rather
+    than resolved by silently preferring one retrieval channel.
+    """
     if not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50.")
     if isinstance(k, bool) or not isinstance(k, int) or k < 1:
         raise ValueError("k must be a positive integer.")
+
     fused: dict[str, dict[str, Any]] = {}
     for channel, rows in (("lexical", lexical), ("dense", dense)):
         for rank, row in enumerate(rows, 1):
@@ -45,6 +108,8 @@ def reciprocal_rank_fusion(
                 "fusion_key": key,
                 "rrf_score": 0.0,
                 "retrieval_channels": [],
+                "channel_scores": {"lexical": None, "dense": None},
+                "channel_ranks": {"lexical": None, "dense": None},
                 "lexical": None,
                 "dense": None,
             })
@@ -52,8 +117,17 @@ def reciprocal_rank_fusion(
             if channel not in item["retrieval_channels"]:
                 item["retrieval_channels"].append(channel)
             item[channel] = row
+            score_key = "lexical_score" if channel == "lexical" else "dense_score"
+            item["channel_scores"][channel] = row.get(score_key)
+            item["channel_ranks"][channel] = rank
+
     ranked = sorted(fused.values(), key=lambda x: (-x["rrf_score"], x["fusion_key"]))
-    return ranked[:limit]
+    results = ranked[:limit]
+    for item in results:
+        item["normalized_provenance"] = _normalise_provenance(
+            item["lexical"], item["dense"]
+        )
+    return results
 
 
 def build_qdrant_filter(document_id: str | None = None, evidence_type: str | None = None):
