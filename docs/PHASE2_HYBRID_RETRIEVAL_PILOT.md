@@ -230,3 +230,49 @@ and cosine distance before any write. After each upsert it retrieves the exact
 deterministic point IDs and checks their `stable_chunk_key` payloads before
 updating PostgreSQL. It then verifies the committed PostgreSQL point IDs and
 indexed statuses. A success report is emitted only after these checks pass.
+
+
+## Dedicated Qdrant store identity and preparation
+
+The PostgreSQL-backed hybrid pilot uses the dedicated store configured by
+`RAG_QDRANT_DIR` and `RAG_QDRANT_COLLECTION`. Defaults are
+`data/database/qdrant_rag_v2` and `hindi_teacher_multimodal_v1`.
+The configured embedding dimension defaults to 1024 and the required distance
+metric is cosine.
+
+The older `data/database/qdrant_pg_pilot/hindi_teacher_pg_pilot_v1` belongs
+to the isolated Step 22F pilot for the older three-page `show order.pdf`.
+It is not the destination for the current seven-page PostgreSQL hybrid pilot.
+Keep that older store separate and unchanged.
+
+Run the preparation command first in read-only mode:
+
+```powershell
+python -m scripts.phase2e_step24_prepare_qdrant_collection
+```
+
+It reports whether the configured collection already exists and is compatible.
+If the dedicated directory exists but has no initialized Qdrant metadata or
+collections, it reports `DRY_RUN_READY` without opening or initializing the
+local Qdrant store. Only after reviewing that output and confirming the path,
+explicitly run:
+
+```powershell
+python -m scripts.phase2e_step24_prepare_qdrant_collection --apply
+```
+
+The preparation command creates only the configured collection when the
+directory already exists and contains no collections. It refuses to create
+the directory, refuses to add a collection alongside other collections, and
+never deletes or recreates anything. It does not access PostgreSQL.
+
+The Qdrant directory and collection can be overridden consistently for the
+indexer, dense retriever and hybrid retriever with `RAG_QDRANT_DIR` and
+`RAG_QDRANT_COLLECTION`. Do not set these to the isolated Step 22F pilot
+store for the current workflow.
+
+Step 24 validates the existing collection's unnamed dense vector size and
+cosine distance before any write. After each upsert it retrieves the exact
+deterministic point IDs and checks their `stable_chunk_key` payloads before
+updating PostgreSQL. It then verifies the committed PostgreSQL point IDs and
+indexed statuses. A success report is emitted only after these checks pass.
