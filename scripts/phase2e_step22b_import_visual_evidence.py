@@ -195,50 +195,57 @@ def collect_visual_evidence(document_filter: str | None = None) -> list[dict[str
 def persist(records: list[dict[str, Any]], *, apply: bool) -> dict[str, Any]:
     conn = connect()
     try:
-        resolved = []
-        for record in records:
-            doc_row = conn.execute(
-                """SELECT document_id, stable_key, source_sha256
-                   FROM htdoc.documents
-                   WHERE stable_key = %s OR source_sha256 = %s""",
-                (record["document_key"], record["source_sha256"]),
-            ).fetchall()
-            if len(doc_row) != 1:
-                raise RuntimeError(
-                    "Expected exactly one registered PostgreSQL document for "
-                    f"{record['document_key']} / {record['source_sha256']}; found {len(doc_row)}."
-                )
-            document_id, stable_key, registered_sha = doc_row[0]
-            if str(registered_sha or "").lower() != record["source_sha256"]:
-                raise RuntimeError(f"Registered source hash mismatch for {stable_key}.")
-            page_rows = conn.execute(
-                """SELECT page_id FROM htdoc.document_pages
-                   WHERE document_id = %s AND page_number = %s""",
-                (document_id, record["page_number"]),
-            ).fetchall()
-            if len(page_rows) > 1:
-                raise RuntimeError(f"Duplicate registered page rows for page {record['page_number']}.")
-            item = dict(record)
-            item["document_id"] = document_id
-            item["page_id"] = page_rows[0][0] if page_rows else None
-            item.pop("document_key")
-            item.pop("source_sha256")
-            resolved.append(item)
+        # Keep document/page resolution and evidence upserts in one outer
+        # transaction. The previous implementation performed SELECTs first,
+        # which opened an implicit transaction, then entered conn.transaction()
+        # as a nested savepoint. Releasing that savepoint did not commit the
+        # outer transaction; conn.close() consequently rolled the inserts back.
+        with conn.transaction():
+            resolved = []
+            for record in records:
+                doc_row = conn.execute(
+                    """SELECT document_id, stable_key, source_sha256
+                       FROM htdoc.documents
+                       WHERE stable_key = %s OR source_sha256 = %s""",
+                    (record["document_key"], record["source_sha256"]),
+                ).fetchall()
+                if len(doc_row) != 1:
+                    raise RuntimeError(
+                        "Expected exactly one registered PostgreSQL document for "
+                        f"{record['document_key']} / {record['source_sha256']}; found {len(doc_row)}."
+                    )
+                document_id, stable_key, registered_sha = doc_row[0]
+                if str(registered_sha or "").lower() != record["source_sha256"]:
+                    raise RuntimeError(f"Registered source hash mismatch for {stable_key}.")
+                page_rows = conn.execute(
+                    """SELECT page_id FROM htdoc.document_pages
+                       WHERE document_id = %s AND page_number = %s""",
+                    (document_id, record["page_number"]),
+                ).fetchall()
+                if len(page_rows) > 1:
+                    raise RuntimeError(f"Duplicate registered page rows for page {record['page_number']}.")
+                item = dict(record)
+                item["document_id"] = document_id
+                item["page_id"] = page_rows[0][0] if page_rows else None
+                item.pop("document_key")
+                item.pop("source_sha256")
+                resolved.append(item)
 
-        if apply:
-            with conn.transaction():
+            if apply:
                 for record in resolved:
                     upsert_evidence(conn, record)
-        return {
-            "status": "APPLIED" if apply else "DRY_RUN",
-            "visual_description_records": sum(r["evidence_type"] == "visual_description" for r in resolved),
-            "visual_ocr_records": sum(r["evidence_type"] == "visual_ocr_text" for r in resolved),
-            "evidence_records": len(resolved),
-            "database_writes": bool(apply),
-            "qdrant_writes": False,
-            "idempotent_evidence_ids": True,
-            "unpaged_records": sum(r.get("page_id") is None for r in resolved),
-        }
+
+            return {
+                "status": "APPLIED" if apply else "DRY_RUN",
+                "visual_description_records": sum(r["evidence_type"] == "visual_description" for r in resolved),
+                "visual_ocr_records": sum(r["evidence_type"] == "visual_ocr_text" for r in resolved),
+                "evidence_records": len(resolved),
+                "persisted_records": len(resolved) if apply else 0,
+                "database_writes": bool(apply),
+                "qdrant_writes": False,
+                "idempotent_evidence_ids": True,
+                "unpaged_records": sum(r.get("page_id") is None for r in resolved),
+            }
     finally:
         conn.close()
 
