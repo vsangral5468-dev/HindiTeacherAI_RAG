@@ -46,6 +46,29 @@ def main() -> None:
             "Create/restore the project data directory separately; this tool will not create paths."
         )
 
+    # A read-only dry-run must not initialize an empty local Qdrant store.
+    # QdrantClient may create metadata/lock files even when only listing.
+    meta_file = path / "meta.json"
+    if not meta_file.is_file():
+        unexpected = [item.name for item in path.iterdir() if item.name != ".lock"]
+        if unexpected:
+            raise RuntimeError(
+                "Qdrant directory has files but no meta.json; refusing to interpret "
+                f"its state automatically: {unexpected}."
+            )
+        if not args.apply:
+            print(json.dumps({
+                "status": "DRY_RUN_READY",
+                "qdrant_directory": str(path),
+                "collection": config.COLLECTION,
+                "vector_size": config.VECTOR_SIZE,
+                "distance": "cosine",
+                "existing_collections": [],
+                "qdrant_store_opened": False,
+                "writes": False,
+            }, indent=2))
+            return
+
     client = QdrantClient(path=str(path))
     try:
         names = [item.name for item in client.get_collections().collections]
