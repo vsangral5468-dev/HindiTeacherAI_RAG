@@ -14,6 +14,7 @@ from typing import Any
 
 from . import config
 from .common import load_json, read_jsonl, write_json
+from src.render_first_v2.common import safe_document_folder_name
 
 PROMPT_VERSION = "qwen-visual-evidence-v1.1-qwen3.5-9b"
 
@@ -133,8 +134,13 @@ def _normalise_visual(parsed: dict[str, Any]) -> dict[str, Any]:
 
 
 def _output_path(job: dict[str, Any]) -> Path:
-    return (config.VISUAL_EVIDENCE_DIR / job["document_id"] /
-            f"page_{int(job['pdf_page_number']):04d}" / f"region_{job['region_id']}.json")
+    safe_doc_id = safe_document_folder_name(job["document_id"])
+    return (
+        config.VISUAL_EVIDENCE_DIR
+        / safe_doc_id
+        / f"page_{int(job['pdf_page_number']):04d}"
+        / f"region_{job['region_id']}.json"
+    )
 
 
 def _is_matching_complete(job: dict[str, Any]) -> bool:
