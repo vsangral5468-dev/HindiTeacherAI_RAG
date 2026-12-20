@@ -137,7 +137,7 @@ def main() -> None:
         """, params).fetchall()
 
         collection_exists = False
-        if config.QDRANT_DIR.is_dir():
+        if config.QDRANT_DIR.is_dir() and (config.QDRANT_DIR / "meta.json").is_file():
             client = QdrantClient(path=str(config.QDRANT_DIR))
             collection_exists = client.collection_exists(config.COLLECTION)
 
