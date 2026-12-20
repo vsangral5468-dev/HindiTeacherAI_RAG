@@ -2,7 +2,9 @@ import json
 import unittest
 from unittest.mock import patch
 
-from scripts.phase2e_step24_index_pg_chunks import (\n    embed, validate_collection_config, verify_qdrant_points,\n)
+from scripts.phase2e_step24_index_pg_chunks import (
+    embed, validate_collection_config, verify_qdrant_points,
+)
 
 
 class _Response:
