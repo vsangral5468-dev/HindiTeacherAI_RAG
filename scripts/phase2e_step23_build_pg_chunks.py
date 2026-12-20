@@ -131,6 +131,7 @@ def _stale_update_params(
 def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any]:
     if max_chars < 200:
         raise ValueError("max_chars must be at least 200.")
+
     conn = connect()
     try:
         document_filter = (
@@ -138,41 +139,15 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
             if document_id else ""
         )
         params = (document_id, document_id) if document_id else ()
-        rows = conn.execute(f"""
-            SELECT e.evidence_id, e.document_id, e.page_id, e.evidence_type,
-                   e.evidence_text, COALESCE(p.page_number, e.page_number),
-                   e.verification_status,
-                   COALESCE(
-                       NULLIF(p.text_language, 'und'),
-                       NULLIF(d.language_code, 'und'),
-                       NULLIF(d.language_codes[1], 'und'),
-                       NULLIF(e.provenance->>'language_code', 'und'),
-                       'und'
-                   ) AS language_code
-            FROM htdoc.evidence_records e
-            JOIN htdoc.documents d ON d.document_id = e.document_id
-            LEFT JOIN htdoc.document_pages p ON p.page_id = e.page_id
-            {document_filter}
-            ORDER BY e.document_id, COALESCE(p.page_number, e.page_number, 0), e.evidence_id
-        """, params).fetchall()
 
         existing_filter = (
             "AND (c.document_id::text = %s OR d.stable_key = %s)"
             if document_id else ""
         )
-        existing_params = (CORPUS_VERSION, document_id, document_id) if document_id else (CORPUS_VERSION,)
-        existing_rows = conn.execute(f"""
-            SELECT c.document_id, c.stable_chunk_key, c.chunk_index
-            FROM htrag.rag_chunks c
-            JOIN htdoc.documents d ON d.document_id = c.document_id
-            WHERE c.corpus_version = %s {existing_filter}
-        """, existing_params).fetchall()
-        existing_indexes = {
-            (str(doc_id), str(stable_key)): int(chunk_index)
-            for doc_id, stable_key, chunk_index in existing_rows
-        }
-        plan = build_plan(rows, max_chars, existing_indexes)
-        stable_keys = [record["stable_chunk_key"] for record in plan]
+        existing_params = (
+            (CORPUS_VERSION, document_id, document_id)
+            if document_id else (CORPUS_VERSION,)
+        )
 
         stale_filter = (
             """AND c.document_id IN (
@@ -181,12 +156,50 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
                )"""
             if document_id else ""
         )
-        stale_params = _stale_update_params(document_id, stable_keys)
+
+        plan: list[dict[str, Any]] = []
         stale_count = 0
-        if apply:
-            with conn.transaction():
+
+        # All reads and writes share one outer transaction. This avoids the
+        # implicit-transaction/savepoint rollback that affected the earlier
+        # Step 22B importer.
+        with conn.transaction():
+            rows = conn.execute(f"""
+                SELECT e.evidence_id, e.document_id, e.page_id, e.evidence_type,
+                       e.evidence_text, COALESCE(p.page_number, e.page_number),
+                       e.verification_status,
+                       COALESCE(
+                           NULLIF(p.text_language, 'und'),
+                           NULLIF(d.language_code, 'und'),
+                           NULLIF(d.language_codes[1], 'und'),
+                           NULLIF(e.provenance->>'language_code', 'und'),
+                           'und'
+                       ) AS language_code
+                FROM htdoc.evidence_records e
+                JOIN htdoc.documents d ON d.document_id = e.document_id
+                LEFT JOIN htdoc.document_pages p ON p.page_id = e.page_id
+                {document_filter}
+                ORDER BY e.document_id, COALESCE(p.page_number, e.page_number, 0), e.evidence_id
+            """, params).fetchall()
+
+            existing_rows = conn.execute(f"""
+                SELECT c.document_id, c.stable_chunk_key, c.chunk_index
+                FROM htrag.rag_chunks c
+                JOIN htdoc.documents d ON d.document_id = c.document_id
+                WHERE c.corpus_version = %s {existing_filter}
+            """, existing_params).fetchall()
+            existing_indexes = {
+                (str(doc_id), str(stable_key)): int(chunk_index)
+                for doc_id, stable_key, chunk_index in existing_rows
+            }
+            plan = build_plan(rows, max_chars, existing_indexes)
+            stable_keys = [record["stable_chunk_key"] for record in plan]
+
+            if apply:
                 for record in plan:
                     upsert_chunk(conn, record)
+
+                stale_params = _stale_update_params(document_id, stable_keys)
                 cursor = conn.execute(f"""
                     UPDATE htrag.rag_chunks c
                     SET indexing_status = 'stale', updated_at = now()
@@ -202,12 +215,49 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
                 """, stale_params)
                 stale_count = cursor.rowcount
 
+        # The transaction has committed. Independently verify every planned
+        # stable key and its core linkage/content before reporting persistence.
+        verified_keys: set[str] = set()
+        if apply and plan:
+            expected_by_key = {r["stable_chunk_key"]: r for r in plan}
+            verified_rows = conn.execute("""
+                SELECT stable_chunk_key, document_id::text, evidence_id::text,
+                       chunk_sha256, indexing_status, corpus_version
+                FROM htrag.rag_chunks
+                WHERE stable_chunk_key = ANY(%s)
+            """, (list(expected_by_key),)).fetchall()
+
+            for key, actual_document_id, actual_evidence_id, digest, status, corpus in verified_rows:
+                expected = expected_by_key.get(str(key))
+                if expected is None:
+                    raise RuntimeError(f"Unexpected chunk returned during verification: {key}")
+                if (
+                    str(actual_document_id) != expected["document_id"]
+                    or str(actual_evidence_id) != expected["evidence_id"]
+                    or str(digest).strip() != expected["chunk_sha256"]
+                    or corpus != CORPUS_VERSION
+                    or status not in {"pending", "indexed"}
+                ):
+                    raise RuntimeError(
+                        f"Post-commit chunk verification mismatch for stable key {key}."
+                    )
+                verified_keys.add(str(key))
+
+            if verified_keys != set(expected_by_key):
+                missing = sorted(set(expected_by_key) - verified_keys)
+                raise RuntimeError(
+                    f"Post-commit verification failed: {len(missing)} planned chunks are missing."
+                )
+
         return {
             "status": "APPLIED" if apply else "DRY_RUN",
             "document_filter": document_id,
             "evidence_records": len(rows),
             "chunks_planned": len(plan),
-            "chunks_persisted": len(plan) if apply else 0,
+            "chunks_upserted": len(plan) if apply else 0,
+            "chunks_persisted": len(verified_keys),
+            "verified_chunks": len(verified_keys),
+            "post_commit_verification": "passed" if apply else "not_run_dry_run",
             "stale_chunks_marked": stale_count,
             "corpus_version": CORPUS_VERSION,
             "qdrant_writes": False,
@@ -220,7 +270,6 @@ def build(document_id: str | None, max_chars: int, apply: bool) -> dict[str, Any
         }
     finally:
         conn.close()
-
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build deterministic PostgreSQL chunks from evidence records.")
