@@ -195,13 +195,12 @@ def collect_visual_evidence(document_filter: str | None = None) -> list[dict[str
 def persist(records: list[dict[str, Any]], *, apply: bool) -> dict[str, Any]:
     conn = connect()
     try:
-        # Keep document/page resolution and evidence upserts in one outer
-        # transaction. The previous implementation performed SELECTs first,
-        # which opened an implicit transaction, then entered conn.transaction()
-        # as a nested savepoint. Releasing that savepoint did not commit the
-        # outer transaction; conn.close() consequently rolled the inserts back.
+        resolved: list[dict[str, Any]] = []
+        returned_ids: list[str] = []
+
+        # Resolve identities and, when approved, write evidence in one
+        # transaction. Exiting this context commits before verification begins.
         with conn.transaction():
-            resolved = []
             for record in records:
                 doc_row = conn.execute(
                     """SELECT document_id, stable_key, source_sha256
@@ -217,13 +216,17 @@ def persist(records: list[dict[str, Any]], *, apply: bool) -> dict[str, Any]:
                 document_id, stable_key, registered_sha = doc_row[0]
                 if str(registered_sha or "").lower() != record["source_sha256"]:
                     raise RuntimeError(f"Registered source hash mismatch for {stable_key}.")
+
                 page_rows = conn.execute(
                     """SELECT page_id FROM htdoc.document_pages
                        WHERE document_id = %s AND page_number = %s""",
                     (document_id, record["page_number"]),
                 ).fetchall()
                 if len(page_rows) > 1:
-                    raise RuntimeError(f"Duplicate registered page rows for page {record['page_number']}.")
+                    raise RuntimeError(
+                        f"Duplicate registered page rows for page {record['page_number']}."
+                    )
+
                 item = dict(record)
                 item["document_id"] = document_id
                 item["page_id"] = page_rows[0][0] if page_rows else None
@@ -232,23 +235,72 @@ def persist(records: list[dict[str, Any]], *, apply: bool) -> dict[str, Any]:
                 resolved.append(item)
 
             if apply:
-                for record in resolved:
-                    upsert_evidence(conn, record)
+                for item in resolved:
+                    returned_id = upsert_evidence(conn, item)
+                    expected_id = str(item["evidence_id"])
+                    if str(returned_id) != expected_id:
+                        raise RuntimeError(
+                            f"Evidence upsert returned unexpected ID: expected {expected_id}, "
+                            f"received {returned_id}."
+                        )
+                    returned_ids.append(expected_id)
 
-            return {
-                "status": "APPLIED" if apply else "DRY_RUN",
-                "visual_description_records": sum(r["evidence_type"] == "visual_description" for r in resolved),
-                "visual_ocr_records": sum(r["evidence_type"] == "visual_ocr_text" for r in resolved),
-                "evidence_records": len(resolved),
-                "persisted_records": len(resolved) if apply else 0,
-                "database_writes": bool(apply),
-                "qdrant_writes": False,
-                "idempotent_evidence_ids": True,
-                "unpaged_records": sum(r.get("page_id") is None for r in resolved),
-            }
+        # The transaction has committed. Verify through SELECTs after commit;
+        # a planned/upserted count alone is not proof of durable persistence.
+        verified_ids: list[str] = []
+        if apply:
+            for item in resolved:
+                evidence_id = str(item["evidence_id"])
+                row = conn.execute(
+                    """SELECT evidence_id::text, document_id::text, evidence_type
+                       FROM htdoc.evidence_records
+                       WHERE evidence_id = %s""",
+                    (evidence_id,),
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError(
+                        f"Post-commit verification failed: evidence {evidence_id} is absent."
+                    )
+                actual_id, actual_document_id, actual_type = row
+                if (
+                    actual_id != evidence_id
+                    or actual_document_id != str(item["document_id"])
+                    or actual_type != item["evidence_type"]
+                ):
+                    raise RuntimeError(
+                        "Post-commit verification mismatch for evidence "
+                        f"{evidence_id}: got document={actual_document_id}, "
+                        f"type={actual_type}."
+                    )
+                verified_ids.append(evidence_id)
+
+            if len(verified_ids) != len(resolved) or set(verified_ids) != set(returned_ids):
+                raise RuntimeError(
+                    "Post-commit verification count/identity mismatch: "
+                    f"planned={len(resolved)}, returned={len(returned_ids)}, "
+                    f"verified={len(verified_ids)}."
+                )
+
+        return {
+            "status": "APPLIED" if apply else "DRY_RUN",
+            "visual_description_records": sum(
+                r["evidence_type"] == "visual_description" for r in resolved
+            ),
+            "visual_ocr_records": sum(
+                r["evidence_type"] == "visual_ocr_text" for r in resolved
+            ),
+            "evidence_records": len(resolved),
+            "upsert_returned_records": len(returned_ids),
+            "persisted_records": len(verified_ids),
+            "verified_records": len(verified_ids),
+            "database_writes": bool(apply),
+            "post_commit_verification": "passed" if apply else "not_run_dry_run",
+            "qdrant_writes": False,
+            "idempotent_evidence_ids": True,
+            "unpaged_records": sum(r.get("page_id") is None for r in resolved),
+        }
     finally:
         conn.close()
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(
